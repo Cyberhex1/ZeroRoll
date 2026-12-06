@@ -118,17 +118,35 @@ let kokoroWorker: Worker | null = null;
 let kokoroSeq = 0;
 let kokoroActive = 0;
 
-/** q8 on the CPU (wasm) unless overridden for testing with localStorage zeroroll_voice_kokoro = "fp32/wasm". */
-function kokoroConfig(): { dtype: KokoroDtype; device: KokoroDevice } {
+/**
+ * Kokoro on the CPU (wasm, q8) makes speech slower than it plays: 6 to 9 seconds for a
+ * 3-second sentence on a 2-core machine. On a graphics card (WebGPU, fp32) it is many times
+ * faster, so the GPU is used when the browser has one. Override for testing with localStorage
+ * zeroroll_voice_kokoro = "fp32/wasm" and so on.
+ */
+let gpuCheck: Promise<boolean> | null = null;
+export function hasWebGpu(): Promise<boolean> {
+  if (!gpuCheck) {
+    const gpu = (globalThis.navigator as any)?.gpu;
+    gpuCheck = gpu
+      ? Promise.resolve(gpu.requestAdapter())
+          .then((a: unknown) => !!a)
+          .catch(() => false)
+      : Promise.resolve(false);
+  }
+  return gpuCheck;
+}
+
+async function kokoroConfig(): Promise<{ dtype: KokoroDtype; device: KokoroDevice }> {
   let raw = '';
   try {
     raw = localStorage.getItem('zeroroll_voice_kokoro') || '';
   } catch (_) {}
   const [dtype, device] = raw.split('/');
-  return {
-    dtype: (['q8', 'fp16', 'fp32', 'q4'].includes(dtype) ? dtype : 'q8') as KokoroDtype,
-    device: (device === 'webgpu' ? 'webgpu' : 'wasm') as KokoroDevice
-  };
+  if (['q8', 'fp16', 'fp32', 'q4'].includes(dtype)) {
+    return { dtype: dtype as KokoroDtype, device: device === 'webgpu' ? 'webgpu' : 'wasm' };
+  }
+  return (await hasWebGpu()) ? { dtype: 'fp32', device: 'webgpu' } : { dtype: 'q8', device: 'wasm' };
 }
 
 function kokoroWorkerNow(): Worker {
@@ -143,9 +161,10 @@ function kokoroWorkerNow(): Worker {
 
 const kokoro: Engine = {
   warm(voice) {
-    kokoroWorkerNow().postMessage({ type: 'load', voice: voice.engineVoice, ...kokoroConfig() });
+    void kokoroConfig().then((cfg) => kokoroWorkerNow().postMessage({ type: 'load', voice: voice.engineVoice, ...cfg }));
   },
-  speak(text, voice, onChunk, isCancelled, onProgress) {
+  async speak(text, voice, onChunk, isCancelled, onProgress) {
+    const cfg = await kokoroConfig();
     const worker = kokoroWorkerNow();
     const id = ++kokoroSeq;
     kokoroActive = id;
@@ -175,7 +194,7 @@ const kokoro: Engine = {
       };
       worker.addEventListener('message', onMessage);
       worker.addEventListener('error', onError);
-      worker.postMessage({ type: 'speak', id, pieces: speechPieces(text), voice: voice.engineVoice, speed: getVoiceSpeed(), ...kokoroConfig() });
+      worker.postMessage({ type: 'speak', id, pieces: speechPieces(text), voice: voice.engineVoice, speed: getVoiceSpeed(), ...cfg });
     });
   },
   cancel() {

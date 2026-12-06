@@ -1,4 +1,4 @@
-/* global process, console, window, localStorage */
+/* global process, console, window, localStorage, navigator */
 // Read-aloud smoke test and timing: opens Settings > Voice on a running build and makes each
 // engine speak. A voice passes when its first audio is scheduled (the preview button turns into
 // "Stop"). Each run prints where the wait went (window.__zrVoiceTimings).
@@ -7,11 +7,15 @@ import { chromium } from 'playwright';
 
 const base = process.argv[2] || 'http://localhost:4173';
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+// WebGPU through SwiftShader (a software GPU): checks the GPU path works; its speed says nothing.
+const gpuBrowser = await chromium
+  .launch({ args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=swiftshader', '--use-webgpu-adapter=swiftshader'] })
+  .catch(() => null);
 let failed = 0;
 
 /** One fresh browser profile: optional settings, optional warm-up wait, then presses. */
-async function scenario(name, { voice, storage = {}, waitWarm = false, presses = 2 }) {
-  const context = await browser.newContext();
+async function scenario(name, { voice, storage = {}, waitWarm = false, presses = 2, on = browser }) {
+  const context = await on.newContext();
   await context.addInitScript((s) => {
     for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v);
   }, { zeroroll_voice: voice, ...storage });
@@ -56,12 +60,18 @@ async function scenario(name, { voice, storage = {}, waitWarm = false, presses =
 
 await scenario('Kokoro Heart, cold (q8/wasm)', { voice: 'kokoro:af_heart' });
 await scenario('Kokoro Heart, warmed up first', { voice: 'kokoro:af_heart', storage: { zeroroll_voice_mode: 'ask' }, waitWarm: true });
-await scenario('Kokoro Heart, cold (fp32/wasm)', { voice: 'kokoro:af_heart', storage: { zeroroll_voice_kokoro: 'fp32/wasm' } });
-await scenario('Kokoro Heart, cold (q4/wasm)', { voice: 'kokoro:af_heart', storage: { zeroroll_voice_kokoro: 'q4/wasm' } });
+if (gpuBrowser) {
+  const page = await gpuBrowser.newPage();
+  await page.goto(base);
+  console.log('\nWebGPU adapter in the SwiftShader browser: ' + (await page.evaluate(async () => !!(await navigator.gpu?.requestAdapter()))));
+  await page.close();
+  await scenario('Kokoro Heart on WebGPU (auto-detected, SwiftShader)', { voice: 'kokoro:af_heart', on: gpuBrowser, presses: 1 });
+}
 await scenario('Kokoro George, cold', { voice: 'kokoro:bm_george', presses: 1 });
 await scenario('Phonon Everly, cold', { voice: 'phonon:Everly' });
 await scenario('Phonon Everly, warmed up first', { voice: 'phonon:Everly', storage: { zeroroll_voice_mode: 'ask' }, waitWarm: true });
 await scenario('Phonon Master Aldric, cold', { voice: 'phonon:Master Aldric', presses: 1 });
 
 await browser.close();
+await gpuBrowser?.close();
 process.exit(failed ? 1 : 0);

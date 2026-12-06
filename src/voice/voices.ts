@@ -46,7 +46,7 @@ export const VOICES: VoiceInfo[] = [
 export const DEFAULT_VOICE = 'kokoro:af_heart';
 
 export const ENGINE_INFO: Record<VoiceEngineId, { label: string; download: string; note: string }> = {
-  kokoro: { label: 'Kokoro', download: 'about 90 MB', note: 'about a second to start each sentence' },
+  kokoro: { label: 'Kokoro', download: 'about 90 MB, or 330 MB with a graphics card', note: 'quick on a graphics card, several seconds per sentence without one' },
   phonon: { label: 'Phonon', download: 'about 40 MB', note: 'starts talking almost at once' }
 };
 

@@ -31,6 +31,7 @@ jobs:
       - run: |
           npx vite preview --port 4173 &
           npx -y wait-on http://localhost:4173 -t 60000
+          set -o pipefail
           node scripts/voice-smoke.mjs http://localhost:4173 | tee voice-smoke.txt
       - if: always()
         run: cat voice-smoke.txt >> "$GITHUB_STEP_SUMMARY" || true

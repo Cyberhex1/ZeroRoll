@@ -65,7 +65,17 @@ if (gpuBrowser) {
   await page.goto(base);
   console.log('\nWebGPU adapter in the SwiftShader browser: ' + (await page.evaluate(async () => !!(await navigator.gpu?.requestAdapter()))));
   await page.close();
-  await scenario('Kokoro Heart on WebGPU (auto-detected, SwiftShader)', { voice: 'kokoro:af_heart', on: gpuBrowser, presses: 1 });
+  // Only checks the GPU model loads: SwiftShader is far too slow to speak in time.
+  const ctx = await gpuBrowser.newContext();
+  const p = await ctx.newPage();
+  await ctx.addInitScript(() => { localStorage.setItem('zeroroll_voice_mode', 'ask'); localStorage.setItem('zeroroll_voice', 'kokoro:af_heart'); });
+  await p.goto(`${base}/settings`, { waitUntil: 'networkidle' });
+  const loaded = await p
+    .waitForFunction(() => (window.__zrVoiceTimings || []).find((t) => t.phase === 'load'), null, { timeout: 120_000 })
+    .then((h) => h.jsonValue())
+    .catch((e) => `no load: ${e.message.split('\n')[0]}`);
+  console.log('Kokoro on the WebGPU browser loaded as: ' + JSON.stringify(loaded));
+  await ctx.close();
 }
 await scenario('Kokoro George, cold', { voice: 'kokoro:bm_george', presses: 1 });
 await scenario('Phonon Everly, cold', { voice: 'phonon:Everly' });

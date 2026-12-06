@@ -137,7 +137,7 @@ export function hasWebGpu(): Promise<boolean> {
   return gpuCheck;
 }
 
-async function kokoroConfig(): Promise<{ dtype: KokoroDtype; device: KokoroDevice }> {
+export async function kokoroConfig(): Promise<{ dtype: KokoroDtype; device: KokoroDevice }> {
   let raw = '';
   try {
     raw = localStorage.getItem('zeroroll_voice_kokoro') || '';

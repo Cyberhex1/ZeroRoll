@@ -1,6 +1,6 @@
 import { Mic } from 'lucide-react';
-import { useEffect } from 'react';
-import { applyVoiceVolume, speak, stopSpeaking, warmVoice } from '../engine';
+import { useEffect, useState } from 'react';
+import { applyVoiceVolume, kokoroConfig, speak, stopSpeaking, warmVoice } from '../engine';
 import {
   ENGINE_INFO,
   VOICES,
@@ -33,6 +33,10 @@ export function VoiceSettingsPanel() {
   const engine = ENGINE_INFO[voice.engine];
   const groups = [...new Set(VOICES.map((v) => v.group))];
   const previewKey = `preview:${voice.id}`;
+  const [kokoroOnGpu, setKokoroOnGpu] = useState<boolean | null>(null);
+  useEffect(() => {
+    void kokoroConfig().then((c) => setKokoroOnGpu(c.device === 'webgpu'));
+  }, []);
   // Once the voice is on, download and ready the chosen narrator in the background.
   useEffect(() => {
     if (mode !== 'off') warmVoice(voice);
@@ -104,6 +108,13 @@ export function VoiceSettingsPanel() {
       <p className="text-[11px] text-slate-500">
         {voice.feel}. {engine.label}: {engine.note}.
       </p>
+      {voice.engine === 'kokoro' && kokoroOnGpu !== null && (
+        <p className="text-[11px] text-slate-500" data-testid="kokoro-device">
+          {kokoroOnGpu
+            ? 'On this device Kokoro runs on the graphics card, so it starts quickly (the first download is bigger, about 330 MB).'
+            : 'This browser has no graphics card access, so Kokoro runs on the processor and takes several seconds per sentence. Phonon voices start almost at once.'}
+        </p>
+      )}
       {state.key === previewKey && state.status === 'error' && <p role="alert" className="text-[11px] text-red-300">{state.error}</p>}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-400">

@@ -1,5 +1,6 @@
 import { Mic } from 'lucide-react';
-import { applyVoiceVolume, speak, stopSpeaking } from '../engine';
+import { useEffect } from 'react';
+import { applyVoiceVolume, speak, stopSpeaking, warmVoice } from '../engine';
 import {
   ENGINE_INFO,
   VOICES,
@@ -32,6 +33,10 @@ export function VoiceSettingsPanel() {
   const engine = ENGINE_INFO[voice.engine];
   const groups = [...new Set(VOICES.map((v) => v.group))];
   const previewKey = `preview:${voice.id}`;
+  // Once the voice is on, download and ready the chosen narrator in the background.
+  useEffect(() => {
+    if (mode !== 'off') warmVoice(voice);
+  }, [mode, voice.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const previewing = state.key === previewKey && (state.status === 'loading' || state.status === 'speaking');
 
   return (

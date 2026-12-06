@@ -7,7 +7,8 @@
  */
 import type { PhononTTS } from 'phonon-tts';
 import { audioManager } from '../audio/manager';
-import { speakableText } from './text';
+import { speakableText, speechPieces } from './text';
+import type { KokoroDevice, KokoroDtype } from './kokoroWorker';
 import { ENGINE_INFO, getVoiceSpeed, getVoiceVolume, phononVoiceUrl, type VoiceEngineId, type VoiceInfo } from './voices';
 
 export type VoiceStatus = 'idle' | 'loading' | 'speaking' | 'error';
@@ -37,6 +38,14 @@ function setState(next: VoiceState): void {
   state = next;
   listeners.forEach((fn) => fn(state));
   audioManager.setNarrationDuck(next.status === 'speaking');
+}
+
+/* -------------------------------- timings ------------------------------- */
+
+/** Where the wait goes, for the voice smoke test (window.__zrVoiceTimings). */
+function timing(entry: Record<string, unknown>): void {
+  const w = globalThis as any;
+  (w.__zrVoiceTimings ||= []).push({ at: Math.round(performance.now()), ...entry });
 }
 
 /* ------------------------------- playback ------------------------------- */
@@ -100,16 +109,44 @@ interface Engine {
   /** Streams PCM chunks for `text`; stops early when `isCancelled` says so. */
   speak(text: string, voice: VoiceInfo, onChunk: (pcm: Float32Array, sampleRate: number) => void, isCancelled: () => boolean, onProgress: (p?: number) => void): Promise<void>;
   cancel(): void;
+  /** Downloads the model and readies the voice ahead of time, so the first play starts sooner. */
+  warm(voice: VoiceInfo): void;
 }
 
 /* Kokoro, in its own worker. */
 let kokoroWorker: Worker | null = null;
 let kokoroSeq = 0;
 let kokoroActive = 0;
+
+/** q8 on the CPU (wasm) unless overridden for testing with localStorage zeroroll_voice_kokoro = "fp32/wasm". */
+function kokoroConfig(): { dtype: KokoroDtype; device: KokoroDevice } {
+  let raw = '';
+  try {
+    raw = localStorage.getItem('zeroroll_voice_kokoro') || '';
+  } catch (_) {}
+  const [dtype, device] = raw.split('/');
+  return {
+    dtype: (['q8', 'fp16', 'fp32', 'q4'].includes(dtype) ? dtype : 'q8') as KokoroDtype,
+    device: (device === 'webgpu' ? 'webgpu' : 'wasm') as KokoroDevice
+  };
+}
+
+function kokoroWorkerNow(): Worker {
+  if (!kokoroWorker) {
+    kokoroWorker = new Worker(new URL('./kokoroWorker.ts', import.meta.url), { type: 'module' });
+    kokoroWorker.addEventListener('message', (e) => {
+      if (e.data?.type === 'timing') timing({ engine: 'kokoro', ...e.data });
+    });
+  }
+  return kokoroWorker;
+}
+
 const kokoro: Engine = {
+  warm(voice) {
+    kokoroWorkerNow().postMessage({ type: 'load', voice: voice.engineVoice, ...kokoroConfig() });
+  },
   speak(text, voice, onChunk, isCancelled, onProgress) {
-    if (!kokoroWorker) kokoroWorker = new Worker(new URL('./kokoroWorker.ts', import.meta.url), { type: 'module' });
-    const worker = kokoroWorker;
+    const worker = kokoroWorkerNow();
     const id = ++kokoroSeq;
     kokoroActive = id;
     return new Promise<void>((resolve, reject) => {
@@ -120,6 +157,7 @@ const kokoro: Engine = {
         else if (m.type === 'error' && m.id === undefined) finish(new Error(m.message));
         else if (m.id !== id) return;
         else if (m.type === 'chunk') {
+          timing({ engine: 'kokoro', phase: 'piece', ms: m.genMs, chars: m.chars, seconds: +(m.pcm.length / m.sampleRate).toFixed(2) });
           if (!isCancelled()) onChunk(m.pcm, m.sampleRate);
         } else if (m.type === 'done') finish();
         else if (m.type === 'error') finish(new Error(m.message));
@@ -130,16 +168,14 @@ const kokoro: Engine = {
         worker.removeEventListener('error', onError);
         if (err) {
           // A worker that failed to load is replaced on the next try.
-          if (!/cancel/i.test(err.message)) {
-            worker.terminate();
-            if (kokoroWorker === worker) kokoroWorker = null;
-          }
+          worker.terminate();
+          if (kokoroWorker === worker) kokoroWorker = null;
           reject(err);
         } else resolve();
       };
       worker.addEventListener('message', onMessage);
       worker.addEventListener('error', onError);
-      worker.postMessage({ type: 'speak', id, text, voice: voice.engineVoice, speed: getVoiceSpeed() });
+      worker.postMessage({ type: 'speak', id, pieces: speechPieces(text), voice: voice.engineVoice, speed: getVoiceSpeed(), ...kokoroConfig() });
     });
   },
   cancel() {
@@ -149,13 +185,16 @@ const kokoro: Engine = {
 
 /* Phonon, which runs its own worker. */
 let phononPromise: Promise<PhononTTS> | null = null;
-const phononVoices = new Set<string>();
+const phononVoices = new Map<string, Promise<void>>();
 let phononAbort: AbortController | null = null;
-const phonon: Engine = {
-  async speak(text, voice, onChunk, isCancelled, onProgress) {
-    if (!phononPromise) {
-      const files = new Map<string, { loaded: number; total: number }>();
-      phononPromise = import('phonon-tts').then(({ PhononTTS }) =>
+let phononProgress: ((p?: number) => void) | null = null;
+
+function phononModel(): Promise<PhononTTS> {
+  if (!phononPromise) {
+    const files = new Map<string, { loaded: number; total: number }>();
+    const t0 = performance.now();
+    phononPromise = import('phonon-tts')
+      .then(({ PhononTTS }) =>
         PhononTTS.load({
           lang: 'en',
           onProgress: (p) => {
@@ -166,25 +205,53 @@ const phonon: Engine = {
               loaded += f.loaded;
               total += f.total;
             });
-            onProgress(total ? loaded / total : undefined);
+            phononProgress?.(total ? loaded / total : undefined);
           }
         })
-      );
-      phononPromise.catch(() => {
-        phononPromise = null;
+      )
+      .then((tts) => {
+        timing({ engine: 'phonon', phase: 'load', ms: Math.round(performance.now() - t0), threads: tts.threads, device: tts.device });
+        return tts;
       });
-    }
-    const tts = await phononPromise;
-    if (!phononVoices.has(voice.engineVoice)) {
-      await tts.addVoice(voice.engineVoice, phononVoiceUrl(voice));
-      phononVoices.add(voice.engineVoice);
-    }
+    phononPromise.catch(() => {
+      phononPromise = null;
+    });
+  }
+  return phononPromise;
+}
+
+async function phononWithVoice(voice: VoiceInfo): Promise<PhononTTS> {
+  const tts = await phononModel();
+  let added = phononVoices.get(voice.engineVoice);
+  if (!added) {
+    added = tts.addVoice(voice.engineVoice, phononVoiceUrl(voice));
+    phononVoices.set(voice.engineVoice, added);
+    added.catch(() => phononVoices.delete(voice.engineVoice));
+  }
+  await added;
+  return tts;
+}
+
+const phonon: Engine = {
+  warm(voice) {
+    void phononWithVoice(voice).catch(() => {});
+  },
+  async speak(text, voice, onChunk, isCancelled, onProgress) {
+    phononProgress = onProgress;
+    const tts = await phononWithVoice(voice);
+    phononProgress = null;
     onProgress(1);
     phononAbort = new AbortController();
+    const t0 = performance.now();
+    let first = true;
     const stream = tts.stream(text, { voice: voice.engineVoice, signal: phononAbort.signal });
     try {
       for await (const pcm of stream) {
         if (isCancelled()) break;
+        if (first) {
+          first = false;
+          timing({ engine: 'phonon', phase: 'first-audio', ms: Math.round(performance.now() - t0) });
+        }
         onChunk(pcm, tts.sampleRate);
       }
     } finally {
@@ -224,6 +291,7 @@ export async function speak(markdown: string, voice: VoiceInfo, key: string): Pr
   if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
   setState({ status: 'loading', key });
   const live = () => run === currentRun;
+  const t0 = performance.now();
   let started = false;
   try {
     await ENGINES[voice.engine].speak(
@@ -233,6 +301,7 @@ export async function speak(markdown: string, voice: VoiceInfo, key: string): Pr
         if (!live()) return;
         if (!started) {
           started = true;
+          timing({ engine: voice.engine, phase: 'press-to-sound', ms: Math.round(performance.now() - t0), voice: voice.id });
           setState({ status: 'speaking', key });
         }
         schedule(pcm, sr);
@@ -264,4 +333,9 @@ export function applyVoiceVolume(): void {
 
 export function clearVoiceError(): void {
   if (state.status === 'error') setState({ status: 'idle', key: null });
+}
+
+/** Gets the voice ready in the background (model download and first-run set-up). */
+export function warmVoice(voice: VoiceInfo): void {
+  ENGINES[voice.engine].warm(voice);
 }

@@ -30,3 +30,33 @@ export function speakableText(markdown: string): string {
     .join(' ');
   return t.replace(/\s+([,.!?;:])/g, '$1').replace(/,\s*,/g, ',').replace(/\s{2,}/g, ' ').trim();
 }
+
+/**
+ * Splits speakable text into the pieces a voice makes one at a time. The first piece is kept
+ * short (cut at its first comma when the sentence is long) so the first sound comes quickly;
+ * the rest are whole sentences, with very long ones cut at commas.
+ */
+export function speechPieces(text: string): string[] {
+  const sentences = (text.match(/[^.!?]+(?:[.!?]+["'”’)]*|$)/g) || []).map((s) => s.trim()).filter(Boolean);
+  const pieces: string[] = [];
+  const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
+  sentences.forEach((s, i) => {
+    const limit = i === 0 ? 8 : 30;
+    if (words(s) <= limit) {
+      pieces.push(s);
+      return;
+    }
+    // Cut at clause marks, keeping each part at least 3 words.
+    const parts = s.split(/(?<=[,;:])\s+/);
+    let cur = '';
+    for (const p of parts) {
+      const next = cur ? `${cur} ${p}` : p;
+      if (cur && words(cur) >= 3 && words(next) > (pieces.length === 0 ? 8 : limit)) {
+        pieces.push(cur);
+        cur = p;
+      } else cur = next;
+    }
+    if (cur) pieces.push(cur);
+  });
+  return pieces;
+}

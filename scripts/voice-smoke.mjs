@@ -1,35 +1,67 @@
-/* global process, console */
-// Read-aloud smoke test: opens Settings > Voice on a running build and makes each engine speak.
-// A voice passes when its first audio is scheduled (the preview button turns into "Stop").
+/* global process, console, window, localStorage */
+// Read-aloud smoke test and timing: opens Settings > Voice on a running build and makes each
+// engine speak. A voice passes when its first audio is scheduled (the preview button turns into
+// "Stop"). Each run prints where the wait went (window.__zrVoiceTimings).
 // Usage: node scripts/voice-smoke.mjs http://localhost:4173
 import { chromium } from 'playwright';
 
 const base = process.argv[2] || 'http://localhost:4173';
-const voices = process.argv.slice(3).length ? process.argv.slice(3) : ['kokoro:af_heart', 'phonon:Everly', 'phonon:Master Aldric', 'kokoro:bm_george'];
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
-const page = await browser.newPage();
-const errors = [];
-page.on('pageerror', (e) => errors.push(String(e)));
-page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-await page.goto(`${base}/settings`, { waitUntil: 'networkidle' });
-const panel = page.getByTestId('voice-settings');
-await panel.waitFor({ timeout: 30_000 });
 let failed = 0;
-for (const v of voices) {
-  await panel.locator('#voice-pick').selectOption(v);
+
+/** One fresh browser profile: optional settings, optional warm-up wait, then presses. */
+async function scenario(name, { voice, storage = {}, waitWarm = false, presses = 2 }) {
+  const context = await browser.newContext();
+  await context.addInitScript((s) => {
+    for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v);
+  }, { zeroroll_voice: voice, ...storage });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(`${base}/settings`, { waitUntil: 'networkidle' });
+  const panel = page.getByTestId('voice-settings');
+  await panel.waitFor({ timeout: 30_000 });
+  if (waitWarm) {
+    const engine = voice.split(':')[0];
+    await page.waitForFunction(
+      (eng) => (window.__zrVoiceTimings || []).some((t) => t.engine === eng && (t.phase === 'warm' || (eng === 'phonon' && t.phase === 'load'))),
+      engine,
+      { timeout: 240_000 }
+    );
+    await page.waitForTimeout(engine === 'phonon' ? 1500 : 200);
+  }
   const btn = page.getByTestId('voice-preview');
-  const t0 = Date.now();
-  await btn.click();
-  const result = await Promise.race([
-    btn.filter({ hasText: /^Stop$/ }).waitFor({ timeout: 240_000 }).then(() => 'spoke'),
-    panel.getByRole('alert').waitFor({ timeout: 240_000 }).then(async () => `error: ${await panel.getByRole('alert').innerText()}`)
-  ]).catch((e) => `timeout: ${e.message.split('\n')[0]}`);
-  const secs = ((Date.now() - t0) / 1000).toFixed(1);
-  console.log(`${result === 'spoke' ? 'PASS' : 'FAIL'} ${v}: ${result} after ${secs}s`);
-  if (result !== 'spoke') failed++;
-  if (result === 'spoke') await btn.click(); // stop
-  await page.waitForTimeout(500);
+  const results = [];
+  for (let i = 0; i < presses; i++) {
+    const t0 = Date.now();
+    await btn.click();
+    const result = await Promise.race([
+      btn.filter({ hasText: /^Stop$/ }).waitFor({ timeout: 240_000 }).then(() => 'spoke'),
+      panel.getByRole('alert').waitFor({ timeout: 240_000 }).then(async () => `error: ${await panel.getByRole('alert').innerText()}`)
+    ]).catch((e) => `timeout: ${e.message.split('\n')[0]}`);
+    results.push(`${result === 'spoke' ? ((Date.now() - t0) / 1000).toFixed(1) + 's' : result}`);
+    if (result !== 'spoke') {
+      failed++;
+      break;
+    }
+    await btn.click(); // stop
+    await page.waitForTimeout(800);
+  }
+  const timings = await page.evaluate(() => window.__zrVoiceTimings || []);
+  console.log(`\n### ${name}\npress to first sound: ${results.join(', ')}`);
+  for (const t of timings) console.log('  ' + JSON.stringify(t));
+  if (errors.length) console.log('  page errors: ' + errors.slice(0, 5).join(' | '));
+  await context.close();
 }
-if (errors.length) console.log('Page errors:\n' + errors.slice(0, 20).join('\n'));
+
+await scenario('Kokoro Heart, cold (q8/wasm)', { voice: 'kokoro:af_heart' });
+await scenario('Kokoro Heart, warmed up first', { voice: 'kokoro:af_heart', storage: { zeroroll_voice_mode: 'ask' }, waitWarm: true });
+await scenario('Kokoro Heart, cold (fp32/wasm)', { voice: 'kokoro:af_heart', storage: { zeroroll_voice_kokoro: 'fp32/wasm' } });
+await scenario('Kokoro Heart, cold (q4/wasm)', { voice: 'kokoro:af_heart', storage: { zeroroll_voice_kokoro: 'q4/wasm' } });
+await scenario('Kokoro George, cold', { voice: 'kokoro:bm_george', presses: 1 });
+await scenario('Phonon Everly, cold', { voice: 'phonon:Everly' });
+await scenario('Phonon Everly, warmed up first', { voice: 'phonon:Everly', storage: { zeroroll_voice_mode: 'ask' }, waitWarm: true });
+await scenario('Phonon Master Aldric, cold', { voice: 'phonon:Master Aldric', presses: 1 });
+
 await browser.close();
 process.exit(failed ? 1 : 0);

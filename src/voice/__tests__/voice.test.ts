@@ -57,3 +57,25 @@ describe('voice settings', () => {
     }
   });
 });
+
+import { speechPieces } from '../text';
+describe('speechPieces', () => {
+  it('keeps short sentences whole', () => {
+    expect(speechPieces('You wake. The door is open! Who is there?')).toEqual(['You wake.', 'The door is open!', 'Who is there?']);
+  });
+  it('cuts a long first sentence at its first comma', () => {
+    expect(speechPieces('The lantern flickers in the cold wind, and somewhere below the old mill something waits for you. Run.')).toEqual([
+      'The lantern flickers in the cold wind,',
+      'and somewhere below the old mill something waits for you.',
+      'Run.'
+    ]);
+  });
+  it('leaves a long first sentence without commas whole', () => {
+    const s = 'The lantern flickers as the heavy door creaks open onto the stairs.';
+    expect(speechPieces(s)).toEqual([s]);
+  });
+  it('keeps the words of the whole text', () => {
+    const t = 'One, two, three, four, five, six, seven, eight, nine, ten, eleven. Done.';
+    expect(speechPieces(t).join(' ')).toBe(t);
+  });
+});

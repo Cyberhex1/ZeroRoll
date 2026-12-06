@@ -68,6 +68,23 @@ class AudioManager {
   };
 
   private listeners = new Set<(key: MusicTrackKey | null) => void>();
+  /** True while the read-aloud voice speaks (src/voice/engine.ts): music drops to a third. */
+  private narrating = false;
+
+  private musicGain(): number {
+    return this.state.muted ? 0 : this.state.volume * (this.narrating ? 0.3 : 1);
+  }
+
+  /** Turns the music down while the voice reads, and back up after. */
+  setNarrationDuck(on: boolean): void {
+    if (this.narrating === on) return;
+    this.narrating = on;
+    if (!this.state.master || !this.state.ctx) return;
+    const now = this.state.ctx.currentTime;
+    this.state.master.gain.cancelScheduledValues(now);
+    this.state.master.gain.setValueAtTime(this.state.master.gain.value, now);
+    this.state.master.gain.linearRampToValueAtTime(this.musicGain(), now + (on ? 0.3 : 0.8));
+  }
   private muteListeners = new Set<(muted: boolean) => void>();
   /** Bumped on every play/stop so a load that finishes late can tell it was superseded. */
   private playToken = 0;
@@ -161,7 +178,7 @@ class AudioManager {
     }
     if (!this.state.master || !this.state.ctx) return;
     const now = this.state.ctx.currentTime;
-    const target = muted ? 0 : this.state.volume;
+    const target = this.musicGain();
     this.state.master.gain.cancelScheduledValues(now);
     this.state.master.gain.setValueAtTime(this.state.master.gain.value, now);
     this.state.master.gain.linearRampToValueAtTime(target, now + 0.25);
@@ -176,7 +193,7 @@ class AudioManager {
       const now = this.state.ctx.currentTime;
       this.state.master.gain.cancelScheduledValues(now);
       this.state.master.gain.setValueAtTime(this.state.master.gain.value, now);
-      this.state.master.gain.linearRampToValueAtTime(v, now + 0.15);
+      this.state.master.gain.linearRampToValueAtTime(this.musicGain(), now + 0.15);
     }
   }
 
@@ -319,7 +336,7 @@ class AudioManager {
     try {
       const ctx = new Ctx();
       const master = ctx.createGain();
-      master.gain.value = this.state.muted ? 0 : this.state.volume;
+      master.gain.value = this.musicGain();
       master.connect(ctx.destination);
       this.state.ctx = ctx;
       this.state.master = master;

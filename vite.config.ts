@@ -12,6 +12,9 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    // The read-aloud voices (src/voice) run in module workers and load wasm beside their code.
+    worker: { format: 'es' as const },
+    optimizeDeps: { exclude: ['phonon-tts'] },
     build: {
       rollupOptions: {
         output: {

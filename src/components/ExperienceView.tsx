@@ -36,6 +36,9 @@ import { updateDirector } from '../forge/director';
 import { forgeDebug } from '../forge/debug';
 import { SceneReason, buildScenePrompt, getDailyCap, getSceneArtMode, getSceneArtModel, paintScene, picturesToday, sceneMoment, subscribeSceneArtSettings } from '../art/sceneArt';
 import { SceneArtJob, SceneArtSlot } from '../art/ui/SceneArtSlot';
+import { ReadAloudButton, useVoiceSettingsTick } from '../voice/ui/ReadAloudButton';
+import { getVoice, getVoiceMode } from '../voice/voices';
+import { speak, stopSpeaking } from '../voice/engine';
 import { chapterMarker, storyTimeline } from '../dnd/chapters';
 import { ChapterProgressButton, ChaptersDialog, streamDividers } from './ChapterProgress';
 
@@ -181,6 +184,32 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
     autoPaint(first.id, 'opening', 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [experience.id, experience.logs.length]);
+
+  // Read-aloud voice (src/voice): a play button under each reply, and in "read every reply"
+  // mode, each new reply is read once it has finished arriving. Replies already in the save
+  // when the story opens are not read, except the opening of a story nobody has played yet.
+  useVoiceSettingsTick();
+  const voiceMode = getVoiceMode();
+  const lastDm = [...experience.logs].reverse().find((l) => l.sender === 'dm');
+  const voiceSeenRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (voiceSeenRef.current === undefined) {
+      const fresh = !experience.logs.some((l) => l.sender === 'player');
+      voiceSeenRef.current = fresh ? null : lastDm?.id ?? null;
+    }
+    if (isGenerating || !lastDm || lastDm.id === voiceSeenRef.current) return;
+    voiceSeenRef.current = lastDm.id;
+    if (getVoiceMode() === 'auto') void speak(lastDm.text, getVoice(), lastDm.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastDm?.id, isGenerating]);
+  useEffect(() => () => stopSpeaking(), [experience.id]);
+
+  const renderAfterMessage = (log: LogMessage, isLatestDm: boolean) => (
+    <>
+      {voiceMode !== 'off' && <ReadAloudButton id={log.id} text={log.text} />}
+      {renderSceneArt(log, isLatestDm)}
+    </>
+  );
 
   const renderSceneArt = (log: LogMessage, isLatestDm: boolean) => {
     const mode = getSceneArtMode();
@@ -593,7 +622,7 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
             characterStats={experience.character.stats}
             checkModifierLabel={pendingPlan ? `${pendingPlan.formula.replace(/^\S*d20(kh1|kl1)?/, '') || '+0'}: ${pendingPlan.breakdown}${experience.pendingCheck?.roll && mode === 'full5e' ? `, ${experience.pendingCheck.roll}` : ''}` : undefined}
             lockedReason={lockedReason}
-            renderAfterMessage={renderSceneArt}
+            renderAfterMessage={renderAfterMessage}
             dividers={dividers}
             chapterHeading={chapterHeading}
             lockedAction={

@@ -91,6 +91,7 @@ export function VoiceSettingsPanel() {
                 <option key={v.id} value={v.id}>
                   {v.label}
                   {v.accent ? ` · ${v.accent}` : ''} · {ENGINE_INFO[v.engine].label}
+                  {v.engine === 'kokoro' && kokoroOnGpu === false ? ' (slower)' : ''}
                 </option>
               ))}
             </optgroup>

@@ -8,6 +8,7 @@
  * Piper (the list's backup voice) is left out: it needs a server, and ZeroRoll is a static site.
  *
  * Settings live in localStorage and default to off, because the first use downloads a model.
+ * The default narrator is Phonon Everly (fast everywhere).
  */
 
 export type VoiceEngineId = 'kokoro' | 'phonon';
@@ -29,21 +30,22 @@ export interface VoiceInfo {
 const PHONON_VOICE_BASE = 'https://huggingface.co/gradium/phonon-voices/resolve/main/';
 
 export const VOICES: VoiceInfo[] = [
-  { id: 'kokoro:af_heart', engine: 'kokoro', engineVoice: 'af_heart', label: 'Heart', group: 'Female narrators', accent: 'American', feel: 'Warm and clear; best overall. Top pick' },
-  { id: 'kokoro:af_bella', engine: 'kokoro', engineVoice: 'af_bella', label: 'Bella', group: 'Female narrators', accent: 'American', feel: 'Brighter and more animated' },
-  { id: 'kokoro:af_sarah', engine: 'kokoro', engineVoice: 'af_sarah', label: 'Sarah', group: 'Female narrators', accent: 'American', feel: 'Less polished' },
-  { id: 'kokoro:bf_emma', engine: 'kokoro', engineVoice: 'bf_emma', label: 'Emma', group: 'Female narrators', accent: 'British', feel: "Kokoro's best British voice" },
   { id: 'phonon:Everly', engine: 'phonon', engineVoice: 'Everly', label: 'Everly', group: 'Female narrators', accent: 'American', feel: 'Soft, rounded, relaxed; starts almost instantly', file: 'voices/vjFyp2BcCyTlUmYb.safetensors' },
   { id: 'phonon:Hadley', engine: 'phonon', engineVoice: 'Hadley', label: 'Hadley', group: 'Female narrators', accent: 'American', feel: 'Calm, even and kind', file: 'voices/bXwrkHhURL1VFJdG.safetensors' },
   { id: 'phonon:Bryony', engine: 'phonon', engineVoice: 'Bryony', label: 'Bryony', group: 'Female narrators', feel: 'Rich, warm, close to the mic', file: 'voices/gfP44RlHwr2kEwk7.safetensors' },
   { id: 'phonon:Juniper', engine: 'phonon', engineVoice: 'Juniper', label: 'Juniper', group: 'Female narrators', accent: 'American', feel: 'Cheerful, with warmth underneath', file: 'voices/NIWIOv5vTi5eRMj8.safetensors' },
+  { id: 'kokoro:af_heart', engine: 'kokoro', engineVoice: 'af_heart', label: 'Heart', group: 'Female narrators', accent: 'American', feel: 'Warm and clear; the best Kokoro voice' },
+  { id: 'kokoro:af_bella', engine: 'kokoro', engineVoice: 'af_bella', label: 'Bella', group: 'Female narrators', accent: 'American', feel: 'Brighter and more animated' },
+  { id: 'kokoro:af_sarah', engine: 'kokoro', engineVoice: 'af_sarah', label: 'Sarah', group: 'Female narrators', accent: 'American', feel: 'Less polished' },
+  { id: 'kokoro:bf_emma', engine: 'kokoro', engineVoice: 'bf_emma', label: 'Emma', group: 'Female narrators', accent: 'British', feel: "Kokoro's best British voice" },
   { id: 'kokoro:am_michael', engine: 'kokoro', engineVoice: 'am_michael', label: 'Michael', group: 'Male narrators', accent: 'American', feel: 'Steady narrator' },
   { id: 'kokoro:bm_george', engine: 'kokoro', engineVoice: 'bm_george', label: 'George', group: 'Male narrators', accent: 'British', feel: 'Older, storyteller feel' },
   { id: 'phonon:Fairy Godmother', engine: 'phonon', engineVoice: 'Fairy Godmother', label: 'Fairy Godmother', group: 'Character voices', feel: 'Cozy narrator or kind elder; warm, grandmotherly', file: 'voices/QXNr0SvkukLB4wPq.safetensors' },
   { id: 'phonon:Master Aldric', engine: 'phonon', engineVoice: 'Master Aldric', label: 'Master Aldric', group: 'Character voices', feel: 'Wise mentor or wizard; rich, aged British voice', file: 'voices/gSgG5Tor0GPEnqzC.safetensors' }
 ];
 
-export const DEFAULT_VOICE = 'kokoro:af_heart';
+/** Phonon Everly: starts in about 0.2 s once loaded (ohnna's pick, 2026-12-07). Kokoro is slow without a graphics card. */
+export const DEFAULT_VOICE = 'phonon:Everly';
 
 export const ENGINE_INFO: Record<VoiceEngineId, { label: string; download: string; note: string }> = {
   kokoro: { label: 'Kokoro', download: 'about 90 MB, or 330 MB with a graphics card', note: 'quick on a graphics card, several seconds per sentence without one' },

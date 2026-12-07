@@ -33,10 +33,10 @@ describe('speakableText', () => {
 });
 
 describe('voice settings', () => {
-  it('is off by default with Kokoro Heart as the narrator', () => {
+  it('is off by default with Phonon Everly as the narrator', () => {
     expect(getVoiceMode()).toBe('off');
     expect(getVoice().id).toBe(DEFAULT_VOICE);
-    expect(DEFAULT_VOICE).toBe('kokoro:af_heart');
+    expect(DEFAULT_VOICE).toBe('phonon:Everly');
   });
   it('remembers mode, voice and a clamped speed', () => {
     setVoiceMode('auto');

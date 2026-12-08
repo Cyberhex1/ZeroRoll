@@ -4,7 +4,7 @@ import { roll, withMod } from '../dice';
 import { CREATURES, slotsFor, weaponFor } from '../srd';
 import { addFoes, findFoe, heroWeapon, planWeaponAttack, removeFoes, resolveSpell, resolveWeaponAttack, rest } from '../combat';
 import { applyReported, normaliseTime, stateBlock, syncSlots } from '../state';
-import { planFor, resolveRoll, resultMessage } from '../turn';
+import { narratorCheck, planFor, resolveRoll, resultMessage } from '../turn';
 import { parseCheck, parseGmReply } from '../../dnd/turnParser';
 import { estimateTokens } from '../../memory/tokens';
 
@@ -284,5 +284,42 @@ describe('foes named again', () => {
     const r = applyReported(fighter, w, { foesAppear: ['Goblin 1', 'Goblin 2'], npcsPresent: ['Goblin 1 (hostile)', 'Mara (scared)'] }, 'full5e', seq());
     expect(r.world.foes!.map((f) => f.name)).toEqual(['Goblin 1', 'Goblin 2']);
     expect(r.world.npcsPresent).toEqual([{ name: 'Mara', attitude: 'scared' }]);
+  });
+});
+
+describe('campaign run 3 fixes', () => {
+  it('drops a narrator attack or spell once the foes had their turn, keeps checks', () => {
+    const atk: PendingCheck = { kind: 'attack', skill: 'Attack', dc: 15, reason: 'x', target: 'Goblin 1' };
+    const spell: PendingCheck = { kind: 'spell', skill: 'Sleep', spell: 'Sleep', dc: 10, reason: 'x' };
+    const look: PendingCheck = { kind: 'check', skill: 'Perception', dc: 12, reason: 'spot the exit' };
+    expect(narratorCheck(atk, true)).toBeNull();
+    expect(narratorCheck(spell, true)).toBeNull();
+    expect(narratorCheck(look, true)).toBe(look);
+    expect(narratorCheck(atk, false)).toBe(atk);
+  });
+
+  it('a successful escape ends the fight; a failed flee gives the foes their turn', () => {
+    const flee: PendingCheck = { kind: 'check', skill: 'Athletics', stat: 'str', dc: 12, reason: 'Get away from the fight', escape: true };
+    const won = resolveRoll(fighter, world(['Goblin x2']), flee, 'full5e', 15, 18);
+    expect(won.world.foes).toEqual([]);
+    expect(won.facts.join(' ')).toMatch(/gets away/);
+    const lost = resolveRoll(fighter, world(['Goblin x2']), flee, 'full5e', 3, 5, () => 0.5);
+    expect(lost.world.foes).toHaveLength(2);
+    expect(lost.facts.length).toBeGreaterThan(1);
+    // A narrator check whose reason is an escape ends the fight too, without a second foe turn.
+    const told = resolveRoll(fighter, world(['Watchman x2']), { kind: 'check', skill: 'Acrobatics', dc: 14, reason: 'Escape the watchmen' }, 'narrative', 20, 22);
+    expect(told.world.foes).toEqual([]);
+    const missed = resolveRoll(fighter, world(['Watchman x2']), { kind: 'check', skill: 'Acrobatics', dc: 14, reason: 'Escape the watchmen' }, 'narrative', 2, 4);
+    expect(missed.facts).toHaveLength(1);
+  });
+
+  it('an object swung as a weapon is improvised (1d4, no proficiency), not another item', () => {
+    const heiress: CharacterSheet = { ...fighter, inventory: [{ id: 'l', name: 'Grand Mirage Staff ID Lanyard', type: 'weapon', quantity: 1 }] };
+    const w = heroWeapon(heiress, 'Luggage (Improvised)');
+    expect(w).toMatchObject({ name: 'Luggage', dice: '1d4', improvised: true });
+    expect(planWeaponAttack(heiress, 'full5e', 'Luggage (Improvised)').modifier).toBe(3);
+    // A hero with a real weapon keeps it when the narrator names some object without saying improvised.
+    expect(heroWeapon(fighter, 'chair').name).toBe('Rusty Longsword');
+    expect(heroWeapon(fighter, 'chair (improvised)').improvised).toBe(true);
   });
 });

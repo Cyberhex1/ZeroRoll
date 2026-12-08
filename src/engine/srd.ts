@@ -16,6 +16,8 @@ export interface Weapon {
   /** Finesse: the better of STR and DEX. */
   finesse?: boolean;
   ranged?: boolean;
+  /** An object used as a weapon (5e improvised weapon): 1d4, no proficiency. */
+  improvised?: boolean;
 }
 
 /** Keyed by the word that names the weapon in an item name ("Rusty Longsword" → longsword). Longest keys are matched first. */

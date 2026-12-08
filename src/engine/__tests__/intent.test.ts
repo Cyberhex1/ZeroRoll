@@ -117,3 +117,12 @@ describe('engine step', () => {
     expect(factsBlock(['Goblin attacks: MISS.'])).toContain('- Goblin attacks: MISS.');
   });
 });
+
+describe('flee', () => {
+  it('rolls a getaway check in a fight and narrates outside one', () => {
+    const s = engineStep(parseIntent({ action: 'flee', clear: true }), fighter, world(['Goblin x3']), 'full5e');
+    expect(s.kind).toBe('roll');
+    if (s.kind === 'roll') expect(s.check).toMatchObject({ escape: true, dc: 14 });
+    expect(engineStep(parseIntent({ action: 'flee', clear: true }), fighter, world(), 'full5e').kind).toBe('narrate');
+  });
+});

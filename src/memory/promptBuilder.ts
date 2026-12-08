@@ -2,8 +2,9 @@
  * Assembles a prompt under a token budget, in four parts:
  *   1. the system prompt and the fixed sheets (character sheet, current state, director
  *      block): never trimmed,
- *   2. the memory list: pinned entries always, then unpinned ones by relevance to the
- *      recent turns (recall.ts), the least relevant dropped first,
+ *   2. the memory list: pinned entries and lore woken by a key in the recent log always
+ *      (lorebook.ts), then other unpinned ones by relevance to the recent turns (recall.ts),
+ *      the least relevant dropped first; lore whose keys are not in play is left out,
  *   3. the rolling summary of everything before the recent window,
  *   4. recent turns: dropped oldest first, keeping at least the newest two.
  * The meter reports what each part used so the player can see the budget.
@@ -12,6 +13,7 @@ import type { ChatMessage } from '../ai/transport';
 import type { MemoryState } from './memoryStore';
 import { estimateTokens } from './tokens';
 import { recallOrder, recallQuery } from './recall';
+import { loreWindow, recentScenesBlock, wokenLore } from './lorebook';
 
 export interface BuildInput {
   system: string;
@@ -53,13 +55,15 @@ export function buildPrompt(input: BuildInput): BuiltPrompt {
 
   const summaryBlock = [
     input.memory.summary ? `STORY SO FAR (summary of earlier turns)\n${input.memory.summary}` : '',
+    recentScenesBlock(input.memory),
     input.memory.sheet ? `DM SHEET (your own running notes on this story; keep to them and to the roadmap)\n${input.memory.sheet}` : ''
   ].filter(Boolean).join('\n\n');
   const summaryTokens = summaryBlock ? estimateTokens(summaryBlock) : 0;
 
   // Memory: pinned first (always), then unpinned newest first until the budget says stop.
-  const pinned = input.memory.entries.filter((e) => e.pinned);
-  const unpinned = recallOrder(input.memory.entries.filter((e) => !e.pinned), recallQuery(input.turns), input.recallScores);
+  const woken = new Set(wokenLore(input.memory.entries.filter((e) => !e.pinned), loreWindow(input.turns)).map((e) => e.id));
+  const pinned = input.memory.entries.filter((e) => e.pinned || woken.has(e.id));
+  const unpinned = recallOrder(input.memory.entries.filter((e) => !e.pinned && !e.keys?.length), recallQuery(input.turns), input.recallScores);
   const memLine = (t: string) => `- ${t}`;
   const memTokens = (lines: string[]) => (lines.length ? estimateTokens(`MEMORY (facts that stay true)\n${lines.join('\n')}`) : 0);
 

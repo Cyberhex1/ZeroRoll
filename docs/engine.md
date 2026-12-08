@@ -43,3 +43,17 @@ were typed from memory of the SRD and should be checked against it.
 
     NODE_USE_ENV_PROXY=1 GEMINI_MODEL=gemini-3.5-flash-lite npx vite-node scripts/engine-eval.ts
     EVAL_ONLY=intent ... runs only the intent part (about 11 calls).
+
+## Memory (item 5)
+
+What each turn gets, besides the state block:
+
+- the recent log word for word (12 messages before the worker summarizes; less if a local model's budget is tight),
+- `RECENT SCENES`: two or three sentences for each of the last three finished scenes. A scene starts when the location or chapter changes (`startScene`),
+- `STORY SO FAR` and the DM sheet, rewritten every 10 turns by the memory worker,
+- `MEMORY`: pinned facts, then other facts ranked by relevance (lexical, or embeddings past 200 entries),
+- lore: facts with keys (`MemoryEntry.keys`) are sent only when one of their keys appears in the last four messages, and are never trimmed then (`src/memory/lorebook.ts`).
+
+The memory worker writes the scene summaries and the keys in the same call that already wrote
+the summary, so none of this adds an AI call. Real check:
+`NODE_USE_ENV_PROXY=1 npx vite-node scripts/memory-eval.ts` (one call).

@@ -134,7 +134,15 @@ export interface EngineTurn {
  * potions. While foes are in the scene the model's HP changes are ignored: damage comes from
  * the dice. Outside a fight one reply may take at most half the hero's max HP.
  */
-export function applyReported(c0: CharacterSheet, world0: GameWorldState, delta0: StateDelta | null | undefined, mode: RulesMode, rand: Rand = Math.random): EngineTurn {
+export function applyReported(
+  c0: CharacterSheet,
+  world0: GameWorldState,
+  delta0: StateDelta | null | undefined,
+  mode: RulesMode,
+  rand: Rand = Math.random,
+  /** The engine already drank the potion or took the rest this turn (intent call); the narrator's report of it is not a second one. */
+  engineActed: { potion?: boolean; rest?: boolean } = {}
+): EngineTurn {
   let c = c0;
   let world: GameWorldState = { ...world0 };
   const notes: string[] = [];
@@ -165,6 +173,12 @@ export function applyReported(c0: CharacterSheet, world0: GameWorldState, delta0
 
   // Healing potions the hero drank heal by their dice, not by the model's number.
   const carried = (name: string) => (c.inventory ?? []).some((i) => i.name.toLowerCase().includes(name.toLowerCase().replace(/\s*x\d+$/, '')) || name.toLowerCase().includes(i.name.toLowerCase()));
+  const isPotion = (name: string) => /potion|elixir|draught/i.test(name);
+  if (engineActed.potion && delta.itemsLost?.some(isPotion)) {
+    refused.push('potion already drunk by the engine this turn');
+    delta.itemsLost = delta.itemsLost.filter((n) => !isPotion(n));
+    if ((delta.hpDelta ?? 0) > 0) delta.hpDelta = 0;
+  }
   for (const lost of delta.itemsLost ?? []) {
     if (!carried(lost)) {
       refused.push(`lost item not carried: ${lost}`);
@@ -179,6 +193,11 @@ export function applyReported(c0: CharacterSheet, world0: GameWorldState, delta0
   }
   delta.itemsLost = (delta.itemsLost ?? []).filter(carried);
 
+  if (delta.rest && engineActed.rest) {
+    refused.push('rest already taken by the engine this turn');
+    delta.rest = undefined;
+    if ((delta.hpDelta ?? 0) > 0) delta.hpDelta = 0;
+  }
   if (delta.rest) {
     const r = rest(c, world, delta.rest);
     c = r.character;

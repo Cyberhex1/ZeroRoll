@@ -155,6 +155,26 @@ describe('rests and reported changes', () => {
     expect(rest(tired, world(['Goblin']), 'long').fact).toBe('No long rest while foes are in the scene.');
   });
 
+  it('Sleep and Hold Person stop a foe acting until damage or a save ends them', () => {
+    const caster = { ...wizard, spells: [...wizard.spells, 'Sleep', 'Hold Person'] };
+    const sleep = resolveSpell(caster, world(['Goblin']), { skill: 'Sleep', dc: 10, reason: '', kind: 'spell', spell: 'Sleep', target: 'Goblin' }, 'full5e', seq(d(20, 2)));
+    expect(sleep.facts.join(' ')).toMatch(/FAILS, the spell takes hold; Goblin is asleep\. Goblin is asleep and does nothing\./);
+    expect(sleep.world.foes![0].condition?.name).toBe('asleep');
+    expect(stateBlock(caster, sleep.world, 'full5e')).toMatch(/Goblin \(10\/10 HP, asleep\)/);
+    // Damage wakes it, and it strikes back the same round.
+    const bolt = resolveSpell(caster, sleep.world, { skill: 'Fire Bolt', dc: 10, reason: '', kind: 'spell', spell: 'Fire Bolt', target: 'Goblin' }, 'full5e', seq(d(10, 3), d(20, 1)), 15, 18);
+    expect(bolt.facts.join(' ')).toMatch(/Goblin is no longer asleep\. Goblin attacks with Scimitar/);
+    expect(bolt.world.foes![0].condition).toBeUndefined();
+    // Hold Person: the foe skips its turn, then saves at the end of it.
+    const hold = resolveSpell(caster, world(['Goblin']), { skill: 'Hold Person', dc: 10, reason: '', kind: 'spell', spell: 'Hold Person', target: 'Goblin' }, 'full5e', seq(d(20, 2), d(20, 20)));
+    expect(hold.facts.join(' ')).toMatch(/Goblin is paralyzed and does nothing\. Goblin tries to break free \(WIS save \d+ vs DC 13\): no longer paralyzed\./);
+    expect(hold.world.foes![0].condition).toBeUndefined();
+    // The narrator cannot have a sleeping foe walk off.
+    const gone = applyReported(caster, sleep.world, { foesGone: ['Goblin'] }, 'full5e', seq());
+    expect(gone.world.foes).toHaveLength(1);
+    expect(gone.refused[0]).toBe('Goblin left the fight while asleep');
+  });
+
   it('ignores HP changes in a fight, caps them outside, and heals potions by their dice', () => {
     const inFight = applyReported(fighter, world(['Goblin']), { hpDelta: -12 }, 'full5e', seq());
     expect(inFight.delta?.hpDelta).toBe(0);

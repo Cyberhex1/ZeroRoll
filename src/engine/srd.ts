@@ -179,6 +179,8 @@ export interface SpellRule {
   count?: number;
   /** Bonus damage per hit (Magic Missile's +1). */
   bonus?: number;
+  /** Save spells without damage: what a failed save does to the foe (SRD 5.2.1, simplified). */
+  condition?: { name: string; acts?: boolean; endsOnDamage?: boolean; repeatSave?: boolean };
 }
 
 export const SPELLS: Record<string, SpellRule> = {
@@ -200,15 +202,15 @@ export const SPELLS: Record<string, SpellRule> = {
   hex: { name: 'Hex', level: 1, kind: 'utility' },
   bless: { name: 'Bless', level: 1, kind: 'utility' },
   shield: { name: 'Shield', level: 1, kind: 'utility' },
-  'charm person': { name: 'Charm Person', level: 1, kind: 'save', save: 'wis' },
-  sleep: { name: 'Sleep', level: 1, kind: 'save', save: 'wis' },
-  entangle: { name: 'Entangle', level: 1, kind: 'save', save: 'str' },
+  'charm person': { name: 'Charm Person', level: 1, kind: 'save', save: 'wis', condition: { name: 'charmed', endsOnDamage: true } },
+  sleep: { name: 'Sleep', level: 1, kind: 'save', save: 'wis', condition: { name: 'asleep', endsOnDamage: true } },
+  entangle: { name: 'Entangle', level: 1, kind: 'save', save: 'str', condition: { name: 'restrained', acts: true, repeatSave: true } },
   'divine smite': { name: 'Divine Smite', level: 1, kind: 'auto', dice: '2d8', damageType: 'radiant' },
   'cure wounds': { name: 'Cure Wounds', level: 1, kind: 'heal', dice: '2d8', addMod: true },
   'healing word': { name: 'Healing Word', level: 1, kind: 'heal', dice: '2d4', addMod: true },
   'scorching ray': { name: 'Scorching Ray', level: 2, kind: 'attack', dice: '2d6', count: 3, damageType: 'fire' },
   shatter: { name: 'Shatter', level: 2, kind: 'save', dice: '3d8', damageType: 'thunder', save: 'con', half: true },
-  'hold person': { name: 'Hold Person', level: 2, kind: 'save', save: 'wis' },
+  'hold person': { name: 'Hold Person', level: 2, kind: 'save', save: 'wis', condition: { name: 'paralyzed', repeatSave: true } },
   'misty step': { name: 'Misty Step', level: 2, kind: 'utility' },
   fireball: { name: 'Fireball', level: 3, kind: 'save', dice: '8d6', damageType: 'fire', save: 'dex', half: true },
   'lightning bolt': { name: 'Lightning Bolt', level: 3, kind: 'save', dice: '8d6', damageType: 'lightning', save: 'dex', half: true },

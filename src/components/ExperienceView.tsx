@@ -38,7 +38,7 @@ import { SceneReason, buildScenePrompt, getDailyCap, getSceneArtMode, getSceneAr
 import { SceneArtJob, SceneArtSlot } from '../art/ui/SceneArtSlot';
 import { ReadAloudButton, useVoiceSettingsTick } from '../voice/ui/ReadAloudButton';
 import { getVoice, getVoiceMode } from '../voice/voices';
-import { speak, stopSpeaking } from '../voice/engine';
+import { speak, stopSpeaking, warmVoice } from '../voice/engine';
 import { chapterMarker, storyTimeline } from '../dnd/chapters';
 import { ChapterProgressButton, ChaptersDialog, streamDividers } from './ChapterProgress';
 
@@ -203,6 +203,13 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastDm?.id, isGenerating]);
   useEffect(() => () => stopSpeaking(), [experience.id]);
+  // Get the narrator ready while the player reads, so the first Read aloud starts quickly.
+  useEffect(() => {
+    if (voiceMode === 'off') return;
+    const t = setTimeout(() => warmVoice(getVoice()), 1500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceMode, getVoice().id]);
 
   const renderAfterMessage = (log: LogMessage, isLatestDm: boolean) => (
     <>

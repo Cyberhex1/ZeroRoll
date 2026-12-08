@@ -33,10 +33,10 @@ describe('speakableText', () => {
 });
 
 describe('voice settings', () => {
-  it('is off by default with Kokoro Heart as the narrator', () => {
+  it('is off by default with Phonon Everly as the narrator', () => {
     expect(getVoiceMode()).toBe('off');
     expect(getVoice().id).toBe(DEFAULT_VOICE);
-    expect(DEFAULT_VOICE).toBe('kokoro:af_heart');
+    expect(DEFAULT_VOICE).toBe('phonon:Everly');
   });
   it('remembers mode, voice and a clamped speed', () => {
     setVoiceMode('auto');
@@ -55,5 +55,27 @@ describe('voice settings', () => {
     for (const v of VOICES.filter((x) => x.engine === 'phonon')) {
       expect(phononVoiceUrl(v)).toMatch(/^https:\/\/huggingface\.co\/gradium\/phonon-voices\/resolve\/main\/voices\/\w{16}\.safetensors$/);
     }
+  });
+});
+
+import { speechPieces } from '../text';
+describe('speechPieces', () => {
+  it('keeps short sentences whole', () => {
+    expect(speechPieces('You wake. The door is open! Who is there?')).toEqual(['You wake.', 'The door is open!', 'Who is there?']);
+  });
+  it('cuts a long first sentence at its first comma', () => {
+    expect(speechPieces('The lantern flickers in the cold wind, and somewhere below the old mill something waits for you. Run.')).toEqual([
+      'The lantern flickers in the cold wind,',
+      'and somewhere below the old mill something waits for you.',
+      'Run.'
+    ]);
+  });
+  it('leaves a long first sentence without commas whole', () => {
+    const s = 'The lantern flickers as the heavy door creaks open onto the stairs.';
+    expect(speechPieces(s)).toEqual([s]);
+  });
+  it('keeps the words of the whole text', () => {
+    const t = 'One, two, three, four, five, six, seven, eight, nine, ten, eleven. Done.';
+    expect(speechPieces(t).join(' ')).toBe(t);
   });
 });

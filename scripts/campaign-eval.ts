@@ -14,6 +14,12 @@
  *   ZR_MODEL_FILE default gemma-4-12b-it-qat-q4_0.gguf
  *   EVAL_OUT      default campaign-eval.md
  *
+ * Every category, set up through the launch menu's own steps (ohnna, 2026-12-08): per category one
+ * campaign from a random story roll and one from a hand-made hero and story typed in
+ * (scripts/eval-heroes.ts), each with the AI's Chapter One opening:
+ *   EVAL_CATEGORIES=all npx vite-node scripts/campaign-eval.ts 0 10
+ *   EVAL_CATEGORIES=dnd,romantic   only those; EVAL_SETUP=roll or hand   only one kind
+ *
  * Dry run in the cloud against Gemini's OpenAI-compatible endpoint (llama-only fields dropped):
  *   NODE_USE_ENV_PROXY=1 ZR_CHAT_URL=gemini npx vite-node scripts/campaign-eval.ts 1 3
  */
@@ -102,12 +108,20 @@ const { engineStep, needsIntent } = await import('../src/engine/intent');
 const { startScene } = await import('../src/memory/memoryStore');
 const { stripTemplateTokens } = await import('../src/ai/transport');
 const { OVERUSED_NAMES } = await import('../src/content/names');
+const { CATEGORIES_DATA, getCategoryDefaultInventory, pickInspiration } = await import('../src/content');
+const { CATEGORY_IDS } = await import('../src/content/categoryIds');
+const { rollStory } = await import('../src/setup/storyRoll');
+const { applyPackage, applyStoryEdit, draftFromOpener, randomOpener, toCharacterSheet, typeHeroField } = await import('../src/setup/draft');
+const { pickShape } = await import('../src/setup/storyShape');
+const { rulesModeFor } = await import('../src/dnd/rules');
+const { generateChapterOneAI } = await import('../src/lib/geminiService');
+const { HAND_HEROES } = await import('./eval-heroes');
 
 type Exp = import('../src/types').Experience;
 type Check = import('../src/types').PendingCheck;
 type Char = Exp['character'];
 
-const numCampaigns = Number(process.argv[2] ?? 3) || 3;
+const numCampaigns = Number(process.argv[2] ?? 3);
 const numTurns = Number(process.argv[3] ?? 10) || 10;
 const uid = () => Math.random().toString(36).slice(2, 10);
 const now = () => new Date().toISOString();
@@ -168,6 +182,21 @@ const NUDGES = [
   'attack again, or chase a lead',
   'take a short rest if it is safe, otherwise press on',
   'do something bold toward the quest',
+  'finish what you started this scene'
+];
+
+/** Categories without fights at their heart: the player-bot is steered toward people and choices. */
+const GENTLE = new Set(['cozy_ghibli', 'romantic', 'real_life', 'tiktok_drama', 'psychedelic_trip']);
+const GENTLE_NUDGES = [
+  'look around or ask someone a question',
+  'do something that needs a skill check (persuade, notice, sneak, convince)',
+  'push back on someone or say what you really think',
+  'follow up on a clue or a feeling',
+  'do something kind, clever or surprising',
+  'talk to someone you have not spoken to yet',
+  'take a risk for what you want',
+  'stop to rest, eat or think if it makes sense, otherwise press on',
+  'do something bold toward your goal',
   'finish what you started this scene'
 ];
 
@@ -279,7 +308,7 @@ async function playTurn(exp: Exp, n: number): Promise<{ exp: Exp; log: TurnLog }
     const t: TurnLog = { n, player: `(presses Roll: ${exp.pendingCheck.skill}${exp.pendingCheck.target ? ` on ${exp.pendingCheck.target}` : ''})`, lines: [], checks: [] };
     return { exp: await roll(exp, t), log: t };
   }
-  const nudges = SETUPS.find((x) => x.title === exp.title)?.nudges ?? NUDGES;
+  const nudges = SETUPS.find((x) => x.title === exp.title)?.nudges ?? (GENTLE.has(exp.category) ? GENTLE_NUDGES : NUDGES);
   const text = await playerLine(exp, nudges[(n - 1) % nudges.length]);
   const t: TurnLog = { n, player: text, lines: [], checks: [] };
   let facts: string[] = [];
@@ -320,18 +349,18 @@ async function playTurn(exp: Exp, n: number): Promise<{ exp: Exp; log: TurnLog }
 const md: string[] = [`# Campaign eval (${GEMINI ? 'Gemini dry run' : FILE}, ${now().slice(0, 16)}Z)`, ''];
 let pass = 0;
 let total = 0;
-// EVAL_PICK=4 (or 2,4) plays only those campaigns, by number.
-const picked = process.env.EVAL_PICK ? process.env.EVAL_PICK.split(',').map((x) => SETUPS[Number(x) - 1]).filter(Boolean) : SETUPS.slice(0, numCampaigns);
-for (const s of picked) {
-  let exp: Exp = {
-    id: `e_${uid()}`, userId: 'eval', title: s.title, category: s.category, description: '', model: `gguf:${FILE}`, createdAt: now(), updatedAt: now(),
-    character: s.hero,
-    gameWorldState: { currentLocation: s.location, timeOfDay: 'Night', activeQuest: s.quest, dangerLevel: 'Moderate', customNotes: '', currentChapter: 1, foes: addFoes([], s.foes, 3).foes },
-    logs: [{ id: 'l0', sender: 'dm', text: s.intro, timestamp: now() }],
-    mapData: {} as never,
-    storyOutline: { chapters: s.chapters } as never
-  } as Exp;
-  md.push(`## ${s.title} (${s.hero.name}, ${s.hero.roleClass}, ${rulesModeOf(exp)})`, '', `> ${s.intro}`, '');
+const summary: string[] = [];
+
+function tally(name: string, checks: Array<[string, boolean]>) {
+  pass += checks.filter(([, ok]) => ok).length;
+  total += checks.length;
+  return checks.filter(([, ok]) => !ok).length;
+}
+
+async function playCampaign(start: Exp, label: string): Promise<void> {
+  let exp = start;
+  let failed = 0;
+  let turnsPlayed = 0;
   for (let n = 1; n <= numTurns; n++) {
     let log: TurnLog;
     try {
@@ -344,9 +373,10 @@ for (const s of picked) {
     const c = exp.character;
     log.checks.push(['HP within 0..max', c.hp >= 0 && c.hp <= c.maxHp]);
     md.push(`### Turn ${n}`, '', `**Player:** ${log.player}`, '', ...log.lines.map((l) => `- ${l}`), `- Sheet: HP ${c.hp}/${c.maxHp}; foes ${(exp.gameWorldState.foes ?? []).map((f) => `${f.name} ${f.hp}/${f.maxHp}`).join(', ') || 'none'}; location ${exp.gameWorldState.currentLocation}`, '', ...log.checks.map(([name, ok]) => `- ${ok ? 'PASS' : 'FAIL'}: ${name}`), '');
-    pass += log.checks.filter(([, ok]) => ok).length;
-    total += log.checks.length;
-    console.log(`${s.title} turn ${n}: ${log.checks.filter(([, ok]) => !ok).length} failed checks`);
+    const bad = tally(label, log.checks);
+    failed += bad;
+    turnsPlayed = n;
+    console.log(`${label} turn ${n}: ${bad} failed checks`);
     if (c.hp <= 0) {
       md.push('_The hero is down; this campaign ends here._', '');
       break;
@@ -354,7 +384,125 @@ for (const s of picked) {
   }
   const scenes = experienceMemory(exp).scenes ?? [];
   md.push(`Scenes started: ${scenes.map((x) => x.title).join(' / ') || 'none'}`, '');
+  summary.push(`| ${label} | ${turnsPlayed} | ${failed} | ${exp.character.hp}/${exp.character.maxHp} |`);
 }
+
+// The built-in setups (EVAL_PICK=4, or 2,4, plays only those, by number).
+const picked = process.env.EVAL_PICK ? process.env.EVAL_PICK.split(',').map((x) => SETUPS[Number(x) - 1]).filter(Boolean) : SETUPS.slice(0, numCampaigns);
+for (const s of process.env.EVAL_CATEGORIES ? [] : picked) {
+  const exp: Exp = {
+    id: `e_${uid()}`, userId: 'eval', title: s.title, category: s.category, description: '', model: `gguf:${FILE}`, createdAt: now(), updatedAt: now(),
+    character: s.hero,
+    gameWorldState: { currentLocation: s.location, timeOfDay: 'Night', activeQuest: s.quest, dangerLevel: 'Moderate', customNotes: '', currentChapter: 1, foes: addFoes([], s.foes, 3).foes },
+    logs: [{ id: 'l0', sender: 'dm', text: s.intro, timestamp: now() }],
+    mapData: {} as never,
+    storyOutline: { chapters: s.chapters } as never
+  } as Exp;
+  md.push(`## ${s.title} (${s.hero.name}, ${s.hero.roleClass}, ${rulesModeOf(exp)})`, '', `> ${s.intro}`, '');
+  await playCampaign(exp, s.title);
+}
+
+type Category = (typeof CATEGORY_IDS)[number];
+type Draft = import('../src/setup/types').SetupDraft;
+const PRONOUNS = ['she/her', 'he/him', 'they/them'];
+
+/** The launch menu's Roll: a fresh AI story (master prompt, story check, one rewrite if it fails). */
+async function rolledDraft(cat: Category, pronouns: string, setup: string[]): Promise<Draft> {
+  const inspiration = pickInspiration(cat);
+  const shape = pickShape();
+  callKind = 'story-roll';
+  const started = Date.now();
+  const pkg = await rollStory({ category: cat, pronouns, pronounsChosen: true, rulesMode: rulesModeFor(cat), inspiration, mode: 'fresh', shape });
+  setup.push(`Story roll (${((Date.now() - started) / 1000).toFixed(0)} s): check ${pkg.check.ran ? (pkg.check.pass ? 'passed' : `failed (${pkg.check.problems.join('; ')})${pkg.check.rewritten ? ', rewritten' : ''}`) : `did not run${pkg.check.error ? ` (${pkg.check.error})` : ''}`}`);
+  return applyPackage(null, pkg, { category: cat, inspiration, source: 'ai' });
+}
+
+/**
+ * A hero and story typed in by hand, in the menu's order: the name, then the story and title
+ * (which rebuilds the outline and sheet around them, keeping the name and title), then class,
+ * origin and looks.
+ */
+async function handDraft(cat: Category, setup: string[]): Promise<{ draft: Draft; pronouns: string }> {
+  const h = HAND_HEROES[cat];
+  const opener = randomOpener(cat);
+  if (!opener) throw new Error(`no opener for ${cat}`);
+  let d = draftFromOpener(cat, opener, h.pronouns);
+  d = typeHeroField(d, 'name', h.name);
+  d = applyStoryEdit(d, { title: h.title, premise: h.premise });
+  callKind = 'story-roll';
+  const started = Date.now();
+  const pkg = await rollStory({ category: cat, pronouns: h.pronouns, pronounsChosen: true, rulesMode: rulesModeFor(cat), inspiration: d.inspiration, mode: 'adapt', fixed: { premise: d.premise, name: d.hero.name, title: d.title } });
+  setup.push(`Rebuild around the typed story (${((Date.now() - started) / 1000).toFixed(0)} s): check ${pkg.check.ran ? (pkg.check.pass ? 'passed' : `failed (${pkg.check.problems.join('; ')})${pkg.check.rewritten ? ', rewritten' : ''}`) : 'did not run'}; the AI's hero was ${pkg.hero.roleClass}, ${pkg.hero.origin}`);
+  d = applyPackage(d, pkg, { category: cat, inspiration: d.inspiration, source: 'player', keepName: true, keepTitle: true });
+  d = typeHeroField(d, 'roleClass', h.roleClass);
+  d = typeHeroField(d, 'origin', h.origin);
+  d = typeHeroField(d, 'appearance', h.appearance);
+  return { draft: d, pronouns: h.pronouns };
+}
+
+/** Initialize: the sheet, the AI's Chapter One opening, and the campaign as App.tsx builds it. */
+async function startCampaign(cat: Category, d: Draft, pronouns: string, setup: string[], checks: Array<[string, boolean]>): Promise<Exp> {
+  const rulesMode = rulesModeFor(cat);
+  const category = CATEGORIES_DATA.find((c) => c.id === cat)!;
+  const character = toCharacterSheet(d, { pronouns, rulesMode, category });
+  callKind = 'chapter-one';
+  const started = Date.now();
+  const res = await generateChapterOneAI({ category: cat, storyBlurb: d.premise, storyOutline: d.outline, characterState: character, model: `gguf:${FILE}`, inspiration: d.inspiration });
+  setup.push(`Chapter One (${((Date.now() - started) / 1000).toFixed(0)} s${res.modelUsed ? `, ${res.modelUsed}` : ''})${res.failure ? `: FAILED ${JSON.stringify(res.failure)}` : ''}`);
+  checks.push(['Chapter One written by the local model', !res.failure && !!res.text?.trim() && /gguf|gemma/i.test(res.modelUsed ?? '')]);
+  checks.push(['Chapter One has no chat-template tokens', !TEMPLATE.test(res.text ?? '')]);
+  const outline = d.outline;
+  return {
+    id: `e_${uid()}`, userId: 'eval', title: d.title, category: cat, description: d.premise, model: `gguf:${FILE}`, createdAt: now(), updatedAt: now(),
+    character: { ...character, inventory: character.inventory.length ? character.inventory : getCategoryDefaultInventory(cat) },
+    gameWorldState: { currentLocation: 'Unknown', timeOfDay: outline?.startingCircumstances || 'Daybreak', activeQuest: outline?.immediateGoal || 'Begin your adventure', dangerLevel: 'Safe', customNotes: outline?.backstory || '', currentChapter: 1 },
+    logs: [{ id: 'l0', sender: 'dm', text: res.text?.trim() || d.premise, timestamp: now(), suggestedActions: res.suggestedActions }],
+    mapData: {} as never,
+    storyOutline: outline,
+    inspiration: d.inspiration,
+    rulesMode,
+    book: 1,
+    pendingCheck: null,
+    activeAlert: null
+  } as Exp;
+}
+
+const cats = !process.env.EVAL_CATEGORIES ? [] : process.env.EVAL_CATEGORIES === 'all' ? [...CATEGORY_IDS] : (process.env.EVAL_CATEGORIES.split(',').filter((c) => (CATEGORY_IDS as readonly string[]).includes(c)) as Category[]);
+const kinds = process.env.EVAL_SETUP === 'roll' ? ['roll'] : process.env.EVAL_SETUP === 'hand' ? ['hand'] : ['roll', 'hand'];
+for (const cat of cats) {
+  for (const kind of kinds) {
+    const label = `${cat} (${kind === 'roll' ? 'rolled story' : 'hand-made hero'})`;
+    const setup: string[] = [];
+    const checks: Array<[string, boolean]> = [];
+    let exp: Exp;
+    try {
+      const { draft, pronouns } = kind === 'roll' ? await (async () => { const p = PRONOUNS[Math.floor(Math.random() * 3)]; return { draft: await rolledDraft(cat, p, setup), pronouns: p }; })() : await handDraft(cat, setup);
+      if (kind === 'hand') {
+        const h = HAND_HEROES[cat];
+        checks.push(['Typed name, title and story kept', draft.hero.name === h.name && draft.title === h.title && draft.premise === h.premise]);
+      }
+      exp = await startCampaign(cat, draft, pronouns, setup, checks);
+    } catch (e) {
+      setup.push(`Setup FAILED: ${(e as Error).message}`);
+      checks.push(['Setup ran', false]);
+      md.push(`## ${label}`, '', ...setup.map((l) => `- ${l}`), '', ...checks.map(([n, ok]) => `- ${ok ? 'PASS' : 'FAIL'}: ${n}`), '');
+      summary.push(`| ${label} | 0 | ${tally(label, checks)} | setup failed |`);
+      continue;
+    }
+    const c = exp.character;
+    md.push(
+      `## ${label}: ${exp.title}`, '',
+      `**Hero:** ${c.name} (${c.gender}), ${c.raceOrigin} ${c.roleClass}, HP ${c.hp}/${c.maxHp}, AC ${c.armorClass}, ${rulesModeOf(exp)}. Gear: ${c.inventory.map((i) => i.name).join(', ') || 'none'}. Spells: ${c.spells?.join(', ') || 'none'}.`, '',
+      `**Story:** ${exp.description}`, '',
+      ...setup.map((l) => `- ${l}`), '',
+      `> ${exp.logs[0].text.replace(/\n+/g, ' ')}`, '',
+      ...checks.map(([n, ok]) => `- ${ok ? 'PASS' : 'FAIL'}: ${n}`), ''
+    );
+    tally(label, checks);
+    await playCampaign(exp, label);
+  }
+}
+if (summary.length) md.push('## Summary', '', '| Campaign | Turns | Failed checks | HP at end |', '|---|---|---|---|', ...summary, '');
 
 const byKind = new Map<string, CallStat[]>();
 for (const c of calls) byKind.set(c.kind, [...(byKind.get(c.kind) ?? []), c]);

@@ -234,6 +234,19 @@ export interface Foe {
   ac: number;
   attack: { name: string; bonus: number; dice: string; type: string; count: number };
   mods: Record<'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha', number>;
+  /** A condition a spell put on it (Sleep, Hold Person...): while it lasts the foe may not act. */
+  condition?: FoeCondition;
+}
+
+export interface FoeCondition {
+  /** As the narrator reads it: asleep, paralyzed, charmed, restrained. */
+  name: string;
+  /** False: the foe skips its turns. True (restrained): it still attacks, at disadvantage. */
+  acts?: boolean;
+  /** Ends when the foe takes damage (Sleep, Charm Person). */
+  endsOnDamage?: boolean;
+  /** The foe repeats the save at the end of each of its turns (Hold Person). */
+  save?: { ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; dc: number };
 }
 
 export interface PendingCheck {

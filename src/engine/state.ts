@@ -7,7 +7,7 @@
 import type { CharacterSheet, GameWorldState, StateDelta } from '../types';
 import type { RulesMode } from '../dnd/rules';
 import { Rand } from './dice';
-import { addFoes, drinkPotion, heroSlots, removeFoes, rest } from './combat';
+import { addFoes, drinkPotion, findFoe, heroSlots, removeFoes, rest } from './combat';
 import { SpellSlot, classRule, slotsFor } from './srd';
 import { estimateTokens } from '../memory/tokens';
 
@@ -94,7 +94,7 @@ function buildBlock(c: Partial<CharacterSheet>, world: Partial<GameWorldState> |
   const slots = mode === 'full5e' && c.roleClass && classRule(c.roleClass).caster !== 'none' ? heroSlots(c as CharacterSheet) : [];
   const flags = world?.questFlags ?? [];
   const npcs = (world?.npcsPresent ?? []).map((p) => `${p.name}${p.attitude ? ` (${p.attitude})` : ''}`);
-  const foes = (world?.foes ?? []).map((f) => `${f.name} (${f.hp}/${f.maxHp} HP)`);
+  const foes = (world?.foes ?? []).map((f) => `${f.name} (${f.hp}/${f.maxHp} HP${f.condition ? `, ${f.condition.name}` : ''})`);
   const where = [world?.currentLocation, world?.timeOfDay ? world.timeOfDay.toLowerCase() : ''].filter(Boolean).join(', ');
   const lines = [
     'CURRENT STATE (true right now; do not contradict it)',
@@ -143,7 +143,12 @@ export function applyReported(c0: CharacterSheet, world0: GameWorldState, delta0
   const delta: StateDelta = { ...delta0 };
   const inFight = (world0.foes ?? []).length > 0;
 
-  if (delta.foesGone?.length) world.foes = removeFoes(world.foes ?? [], delta.foesGone);
+  if (delta.foesGone?.length) {
+    // A foe a spell put to sleep or held cannot walk off; it stays until it is beaten or wakes.
+    const stuck = delta.foesGone.filter((n) => { const f = findFoe(world.foes ?? [], n); return !!f?.condition && !f.condition.acts; });
+    for (const n of stuck) refused.push(`${n} left the fight while ${findFoe(world.foes ?? [], n)!.condition!.name}`);
+    world.foes = removeFoes(world.foes ?? [], delta.foesGone.filter((n) => !stuck.includes(n)));
+  }
   if (delta.foesAppear?.length) {
     const r = addFoes(world.foes ?? [], delta.foesAppear, c.level || 1);
     world.foes = r.foes;

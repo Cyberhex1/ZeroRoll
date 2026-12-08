@@ -593,7 +593,8 @@ export async function readIntent(character: CharacterSheet, world: Partial<GameW
         userPrompt: intentPrompt(character, world, text, lastGm),
         temperature: 0,
         thinking: 'minimal',
-        maxTokens: 160,
+        // Room for a short question: at 160 a clarify question was cut off mid-word on Gemma 4.
+        maxTokens: 256,
         schema: INTENT_SCHEMA,
         tier: 'basic',
         feature: 'Reading your action',

@@ -28,6 +28,7 @@ import { RULES_MODES, deathSave, naturalOf, rollPlan } from '../dnd/rules';
 import { RollResult, planFor, resolveRoll, resultMessage } from '../engine/turn';
 import { applyReported, syncSlots } from '../engine/state';
 import { engineStep, needsIntent } from '../engine/intent';
+import { cleanNarration } from '../dnd/cleanNarration';
 import { resolveSkin, skinVars } from '../story/skins';
 import { turnRecallScores } from '../memory/recallService';
 import { REFEREE_PREFIX, buildDndContext, dndTurns, experienceMemory, maybeSummarizeExperience, memoryFromTurn } from '../dnd/memory';
@@ -338,7 +339,7 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
       const dmMsg: LogMessage = {
         id: `msg_${uid()}`,
         sender: 'dm',
-        text: data.text || 'The Game Master pauses thoughtfully...',
+        text: cleanNarration(data.text, [...currentExp.logs].reverse().find((l) => l.sender === 'dm')?.text) || 'The Game Master pauses thoughtfully...',
         timestamp: new Date().toISOString(),
         modelUsed: data.modelUsed || selectedModel,
         suggestedActions: data.suggestedActions && data.suggestedActions.length > 0

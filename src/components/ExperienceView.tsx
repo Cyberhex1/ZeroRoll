@@ -284,6 +284,7 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
       // Rolled results, referee questions and turns with a check waiting skip this.
       let turnExp = tempExp;
       let engineFacts: string[] = [];
+      let engineActed: { potion?: boolean; rest?: boolean } = {};
       if (!checkResolved && !tempExp.pendingCheck && tempExp.character.hp > 0 && !tempExp.concluded && needsIntent(text, tempExp.character, tempExp.gameWorldState)) {
         const lastGm = [...currentExp.logs].reverse().find((l) => l.sender === 'dm')?.text;
         const intent = await readIntent(tempExp.character, tempExp.gameWorldState, text, lastGm);
@@ -305,6 +306,7 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
             return;
           }
           engineFacts = step.facts;
+          engineActed = { potion: intent.action === 'use_item', rest: intent.action === 'rest' };
           const downed = mode === 'full5e' && step.character.hp <= 0 && tempExp.character.hp > 0;
           const character = downed ? { ...step.character, deathSaves: { successes: 0, failures: 0 } } : step.character;
           const notes: LogMessage[] = step.facts.map((f) => ({ id: `msg_${uid()}`, sender: 'system', text: `🎲 ${f}`, timestamp: at }));
@@ -360,7 +362,7 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
 
       // 3. The engine checks what the reply reported (foes, HP in fights, potions, rests, flags),
       // then the hero sheet, world and alerts go through the rules module.
-      const engine = applyReported(finalExp.character, finalExp.gameWorldState, data.stateDelta, mode);
+      const engine = applyReported(finalExp.character, finalExp.gameWorldState, data.stateDelta, mode, Math.random, engineActed);
       if (engine.refused.length) console.info('[engine] refused:', engine.refused);
       const sheet = applyDelta(engine.character, engine.delta, mode);
       const updatedChar = syncSlots({ ...sheet.character }, mode);

@@ -13,7 +13,7 @@ import { addFoes, drinkPotion, findFoe, foesAct, knowsSpell, rest } from './comb
 import { potionHealing, spellFor, weaponFor } from './srd';
 import type { Rand } from './dice';
 
-export const INTENT_ACTIONS = ['attack', 'cast', 'check', 'use_item', 'rest', 'talk', 'move', 'look', 'other'] as const;
+export const INTENT_ACTIONS = ['attack', 'cast', 'flee', 'check', 'use_item', 'rest', 'talk', 'move', 'look', 'other'] as const;
 export type IntentAction = (typeof INTENT_ACTIONS)[number];
 
 export interface Intent {
@@ -46,7 +46,7 @@ export const INTENT_SCHEMA: Record<string, unknown> = {
 
 export const INTENT_SYSTEM = `You read one message from a player in a tabletop role-playing game and say what the hero is trying to do. You never tell the story.
 Reply with one JSON object:
-{"action": one of "attack" | "cast" | "check" | "use_item" | "rest" | "talk" | "move" | "look" | "other",
+{"action": one of "attack" | "cast" | "flee" | "check" | "use_item" | "rest" | "talk" | "move" | "look" | "other",
  "target": who or what the action is aimed at, using a name from the scene when one fits,
  "weapon": the weapon named, if any,
  "spell": the spell named, if any (use the spell's name from the hero's list),
@@ -57,6 +57,7 @@ Reply with one JSON object:
 Rules:
 - attack: the hero strikes, shoots or throws a weapon at someone. Threats, shoves to get past, and drawing a weapon are not attacks.
 - cast: the hero casts a spell from their list. A spell they don't have is still "cast"; the game handles it.
+- flee: the hero runs from the foes, escapes or breaks away from a fight.
 - check: something risky that isn't a fight, such as sneaking, climbing, lying, picking a lock or searching.
 - use_item: drinking, eating, reading or using an item from the inventory.
 - Several actions in one message are still clear: read the FIRST one that needs dice (an attack, a spell aimed at someone, a potion, a risky move); the story tells the rest. Shield is a reaction, so "Shield, then Fire Bolt" is the Fire Bolt.
@@ -72,6 +73,7 @@ Examples:
 "we make camp for the night" -> {"action":"rest","rest":"long","clear":true}
 "I ask the innkeeper about the mill" -> {"action":"talk","target":"innkeeper","clear":true}
 "I hide behind the crates" -> {"action":"check","clear":true}
+"I bolt for the door and lose them in the alleys" -> {"action":"flee","clear":true}
 "uh" -> {"action":"other","clear":false,"question":"What does your hero do?"}`;
 
 /** The user message for the intent call: the scene in a few lines, then the player's words. */
@@ -187,6 +189,20 @@ export function engineStep(intent: Intent, c: CharacterSheet, world0: GameWorldS
         world,
         notes: [],
         check: { kind: 'spell', skill: rule.name, spell: rule.name, dc: foe?.ac ?? 10, reason: `Cast ${rule.name}${foe ? ` at ${foe.name}` : ''}`, ...(foe ? { target: foe.name } : {}) }
+      };
+    }
+    case 'flee': {
+      if (!foes.length) break;
+      // Getting away is a contest the engine rolls: success ends the fight, failure gives the foes their turn.
+      const str = c.stats?.str ?? 10;
+      const dex = c.stats?.dex ?? 10;
+      const athletic = str > dex;
+      return {
+        kind: 'roll',
+        character: hero,
+        world,
+        notes: [],
+        check: { kind: 'check', skill: athletic ? 'Athletics' : 'Acrobatics', stat: athletic ? 'str' : 'dex', dc: foes.length > 2 ? 14 : 12, reason: 'Get away from the fight', escape: true }
       };
     }
     case 'use_item': {

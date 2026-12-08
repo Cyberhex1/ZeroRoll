@@ -6,6 +6,7 @@ import { currentStateBlock } from '../dnd/memory';
 import { leadAlert, normaliseMarkers, parseGmReply } from '../dnd/turnParser';
 import { RulesMode, rulesLine } from '../dnd/rules';
 import { localCallFor } from '../desktop/localModel';
+import { Sampler, narrationSampling } from '../ai/samplers';
 import { INTENT_SCHEMA, INTENT_SYSTEM, Intent, intentPrompt, parseIntent, factsBlock } from '../engine/intent';
 import { LOCAL_DND_REPLY_TOKENS } from '../dnd/memory';
 import {
@@ -429,6 +430,8 @@ export interface UniversalPromptOptions {
   tier?: 'basic' | 'story' | 'check';
   /** Overrides the tier's time limit, for very long replies (a whole fan fiction story). */
   timeoutMs?: number;
+  /** Local models: sampler options beyond the temperature (src/ai/samplers.ts). */
+  sampler?: Sampler;
 }
 
 /** Details of the last successful call, for status lines and Continue offers. */
@@ -523,6 +526,7 @@ async function runProviderPrompt(cfg: ProviderCallConfig, options: UniversalProm
     maxTokens,
     signal,
     schema,
+    ...(options.sampler ? { sampler: options.sampler } : {}),
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : options.tier === 'basic' ? { timeoutMs: AI_SHORT_TIMEOUT_MS } : options.tier === 'story' || options.tier === 'check' ? { timeoutMs: AI_STORY_TIMEOUT_MS } : {})
   });
   lastModelUsed = reply.model;
@@ -998,14 +1002,25 @@ At the end, provide 3 suggested actions formatted as:
       const stateSheet = isReferee ? '' : [currentStateBlock(characterState, params.world, storyOutline, params.rulesMode), rulesLine(params.rulesMode ?? 'narrative')].filter(Boolean).join('\n');
       // Local models get the note only (their prompt is short); cloud models also get the fresh-language line.
       const directorBlock = director ? (localCtx ? [director.note] : [director.note, director.language]).filter(Boolean).join('\n') : '';
-      const userMessage = `${stateSheet ? `${stateSheet}\n\n` : ''}${directorBlock ? `${directorBlock}\n\n` : ''}${/Recent Story Log:/.test(contents) || isReferee ? contents : `Recent Story Log:\n${contents}`}
-
-${params.engineFacts?.length && !isReferee ? `\n${factsBlock(params.engineFacts)}\n` : ''}${diceRoll ? `[PLAYER ROLLED ${diceRoll.formula} = ${diceRoll.total} (${diceRoll.isNat20 ? 'NATURAL 20 CRITICAL SUCCESS!' : diceRoll.isNat1 ? 'NATURAL 1 CRITICAL FUMBLE!' : 'Roll result'})]` : ''}${localCtx && !isReferee ? `\n\n${LOCAL_TURN_REMINDER}` : ''}`;
+      // Cache order (item 7): what changes least comes first, so the provider's prefix cache
+      // (Gemini implicit caching, llama.cpp cache_prompt) reuses it: memory and summary, then the
+      // log, which only grows at its end. The state sheet, director note, engine facts and roll
+      // change every turn, so they come last, right before the reply, where small models also heed them most.
+      const log = /Recent Story Log:/.test(contents) || isReferee ? contents : `Recent Story Log:\n${contents}`;
+      const volatile = [
+        stateSheet,
+        directorBlock,
+        params.engineFacts?.length && !isReferee ? factsBlock(params.engineFacts) : '',
+        diceRoll ? `[PLAYER ROLLED ${diceRoll.formula} = ${diceRoll.total} (${diceRoll.isNat20 ? 'NATURAL 20 CRITICAL SUCCESS!' : diceRoll.isNat1 ? 'NATURAL 1 CRITICAL FUMBLE!' : 'Roll result'})]` : '',
+        localCtx && !isReferee ? LOCAL_TURN_REMINDER : ''
+      ].filter(Boolean);
+      const userMessage = [log, ...volatile].join('\n\n');
 
       let text = await executeUniversalPrompt({
         systemPrompt: promptInstruction,
         userPrompt: userMessage,
-        temperature: localCtx ? 0.8 : 0.9,
+        // Narration style (Settings) and the local model's own sampler preset (item 9).
+        ...narrationSampling(localCtx ? getProviderModel(getActiveProvider()) : model, !!localCtx),
         ...(localCtx ? { maxTokens: LOCAL_DND_REPLY_TOKENS } : {}),
         feature: 'Story turn'
       });

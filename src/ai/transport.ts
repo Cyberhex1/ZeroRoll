@@ -43,6 +43,8 @@ export interface ProviderRequest {
   schema?: Record<string, unknown>;
   /** Give up on one request after this long (default AI_REQUEST_TIMEOUT_MS). Short tasks use less. */
   timeoutMs?: number;
+  /** Local models only: top_p, top_k, min_p and repeat penalty (src/ai/samplers.ts). */
+  sampler?: import('./samplers').Sampler;
 }
 
 export interface ProviderReply {
@@ -800,13 +802,14 @@ async function callLocalOllama(
   temperature: number,
   responseJson: boolean,
   maxTokens: number,
-  timeoutMs: number
+  timeoutMs: number,
+  sampler?: import('./samplers').Sampler
 ): Promise<TransportReply> {
   const { invoke } = await import('@tauri-apps/api/core');
   let reply: { text: string; truncated: boolean };
   try {
     reply = await invoke('ollama_chat', {
-      req: { model, system: systemPrompt, messages: chat, temperature, max_tokens: maxTokens, num_ctx: local.context, json: responseJson, timeout_ms: timeoutMs, prompt_format: local.promptFormat }
+      req: { model, system: systemPrompt, messages: chat, temperature, max_tokens: maxTokens, num_ctx: local.context, json: responseJson, timeout_ms: timeoutMs, prompt_format: local.promptFormat, ...(sampler ? { sampler } : {}) }
     });
   } catch (err) {
     const msg = String(err instanceof Error ? err.message : err);
@@ -846,7 +849,7 @@ export async function callProvider(cfg: ProviderCallConfig, req: ProviderRequest
     let reply: TransportReply;
     const local = cfg.local ?? localCallFor(provider, model, cfg.baseUrl);
     if (local) {
-      reply = await callLocalOllama(model, local, system, messages, temperature, json, maxTokens, requestBudget(deadlineAt, provider, LOCAL_REQUEST_TIMEOUT_MS));
+      reply = await callLocalOllama(model, local, system, messages, temperature, json, maxTokens, requestBudget(deadlineAt, provider, LOCAL_REQUEST_TIMEOUT_MS), req.sampler);
     } else if (provider === 'anthropic') {
       const baseUrl = cfg.baseUrl || AI_PROVIDERS.anthropic?.defaultBaseUrl || 'https://api.anthropic.com/v1';
       reply = await callAnthropicApi(apiKey, baseUrl, model, system, messages, temperature, json, maxTokens, requestBudget(deadlineAt, provider), signal);

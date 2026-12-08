@@ -28,6 +28,30 @@ export interface BuildInput {
   replyReserve: number;
   /** Relevance scores per entry id (embedding recall); lexical relevance otherwise. */
   recallScores?: Record<string, number> | null;
+  /** Per-section caps as shares of the budget (item 6). Defaults: SECTION_CAPS. */
+  caps?: Partial<SectionCaps>;
+}
+
+/**
+ * The budget manager's caps (local-model plan, item 6), as shares of the prompt budget.
+ * The system prompt, the sheets (the state block), pinned facts and woken lore are never
+ * trimmed. Story so far plus the DM sheet, the scene list and the other memories each stop
+ * at their cap, so on a small local context the recent log keeps most of the room.
+ */
+export interface SectionCaps { summary: number; scenes: number; memory: number }
+export const SECTION_CAPS: SectionCaps = { summary: 0.25, scenes: 0.08, memory: 0.15 };
+
+/** Keeps the newest sentences of a chronological summary that fit in `tokens`. */
+export function trimToTokens(text: string, tokens: number, keep: 'end' | 'start' = 'end'): string {
+  if (estimateTokens(text) <= tokens) return text;
+  const parts = keep === 'end' ? text.split(/(?<=[.!?])\s+/) : text.split('\n');
+  const out: string[] = [];
+  for (const part of keep === 'end' ? [...parts].reverse() : parts) {
+    if (estimateTokens([...out, part].join(' ')) > tokens) break;
+    if (keep === 'end') out.unshift(part);
+    else out.push(part);
+  }
+  return out.join(keep === 'end' ? ' ' : '\n');
 }
 
 export interface PromptMeter {
@@ -53,10 +77,20 @@ export function buildPrompt(input: BuildInput): BuiltPrompt {
   const fixed = [input.system, ...input.sheets.filter(Boolean)].join('\n\n');
   const fixedTokens = estimateTokens(fixed);
 
+  const caps = { ...SECTION_CAPS, ...input.caps };
+  // The DM sheet keeps its first lines (where the story is, the people); the summary keeps its newest sentences.
+  const summaryCap = Math.floor(budget * caps.summary);
+  const sheet = input.memory.sheet ? trimToTokens(input.memory.sheet, Math.floor(summaryCap * 0.5), 'start') : '';
+  const story = input.memory.summary ? trimToTokens(input.memory.summary, Math.max(0, summaryCap - estimateTokens(sheet) - 24)) : '';
+  let scenes = '';
+  for (let n = 3; n > 0 && !scenes; n--) {
+    const block = recentScenesBlock(input.memory, n);
+    if (block && estimateTokens(block) <= budget * caps.scenes) scenes = block;
+  }
   const summaryBlock = [
-    input.memory.summary ? `STORY SO FAR (summary of earlier turns)\n${input.memory.summary}` : '',
-    recentScenesBlock(input.memory),
-    input.memory.sheet ? `DM SHEET (your own running notes on this story; keep to them and to the roadmap)\n${input.memory.sheet}` : ''
+    story ? `STORY SO FAR (summary of earlier turns)\n${story}` : '',
+    scenes,
+    sheet ? `DM SHEET (your own running notes on this story; keep to them and to the roadmap)\n${sheet}` : ''
   ].filter(Boolean).join('\n\n');
   const summaryTokens = summaryBlock ? estimateTokens(summaryBlock) : 0;
 
@@ -80,9 +114,12 @@ export function buildPrompt(input: BuildInput): BuiltPrompt {
   }
   // Then unpinned memories (most relevant first), then older turns, while they fit.
   const keptUnpinned: typeof unpinned = [];
+  const memoryCap = Math.floor(budget * caps.memory);
+  let memoryUsed = 0;
   for (const e of unpinned) {
     const cost = estimateTokens(memLine(e.text)) + 1;
-    if (used + cost > budget) continue;
+    if (used + cost > budget || memoryUsed + cost > memoryCap) continue;
+    memoryUsed += cost;
     keptUnpinned.push(e);
     used += cost;
   }

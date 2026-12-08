@@ -97,7 +97,7 @@ const { applyDelta, applyWorld, rulesModeOf } = await import('../src/dnd/applyTu
 const { cleanNarration } = await import('../src/dnd/cleanNarration');
 const { addFoes } = await import('../src/engine/combat');
 const { RESULT_TURN, applyReported, syncSlots } = await import('../src/engine/state');
-const { planFor, resolveRoll, resultMessage } = await import('../src/engine/turn');
+const { narratorCheck, planFor, resolveRoll, resultMessage } = await import('../src/engine/turn');
 const { engineStep, needsIntent } = await import('../src/engine/intent');
 const { startScene } = await import('../src/memory/memoryStore');
 const { stripTemplateTokens } = await import('../src/ai/transport');
@@ -232,11 +232,14 @@ async function narrate(exp: Exp, text: string, engineFacts: string[], checkResol
     memory = startScene(memory, dndTurns([...logs, dmMsg]).length - 1, newLoc, oldLoc);
     t.lines.push(`Scene change: ${oldLoc} -> ${newLoc}`);
   }
+  if (data.requiredCheck && !narratorCheck(data.requiredCheck, !!engineActed.fight && !!temp.gameWorldState.foes?.length)) {
+    t.lines.push(`Dropped narrator ${data.requiredCheck.kind} check after the foes' turn: ${JSON.stringify(data.requiredCheck)}`);
+  }
   const downed = mode === 'full5e' && character.hp <= 0;
   return {
     ...temp, character, gameWorldState: worldNow, memory,
     logs: [...logs, dmMsg, ...[...eng.notes, ...sheet.notes].map((n) => ({ id: `s_${uid()}`, sender: 'system' as const, text: `🎲 ${n}`, timestamp: now() }))],
-    pendingCheck: downed ? null : repeat ? null : data.requiredCheck ?? null
+    pendingCheck: downed ? null : repeat ? null : narratorCheck(data.requiredCheck, !!engineActed.fight && !!temp.gameWorldState.foes?.length)
   };
 }
 
@@ -309,9 +312,8 @@ async function playTurn(exp: Exp, n: number): Promise<{ exp: Exp; log: TurnLog }
   } else {
     t.lines.push('Intent: skipped (plain talk)');
   }
-  let out = await narrate(cur, text, facts, false, t, acted);
-  // A check the narrator asked for is rolled right away, as the player would.
-  if (out.pendingCheck && out.pendingCheck.kind !== 'death_save' && out.character.hp > 0) out = await roll(out, t);
+  const out = await narrate(cur, text, facts, false, t, acted);
+  // A check the narrator asked for is rolled on the next turn, when the player presses Roll.
   return { exp: out, log: t };
 }
 

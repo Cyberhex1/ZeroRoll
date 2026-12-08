@@ -19,14 +19,16 @@ import { NarrativeStream } from './NarrativeStream';
 import { CharacterSheetPanel } from './CharacterSheetPanel';
 import { DiceRollModal } from './DiceRollModal';
 import { rollDice, playAlertSound } from '../lib/diceRoller';
-import { activeLocalContext, executeActionTurn, generateAvatarAI, getActiveProvider, getLastModelUsedLabel, getProviderKey, refereeAdjudicate } from '../lib/geminiService';
+import { activeLocalContext, executeActionTurn, readIntent, generateAvatarAI, getActiveProvider, getLastModelUsedLabel, getProviderKey, refereeAdjudicate } from '../lib/geminiService';
 import { complete } from '../ai/router';
 import { applyDelta, applyWorld, gateAlerts, nextAlert, rulesModeOf } from '../dnd/applyTurn';
 import { leadAlert } from '../dnd/turnParser';
 import { PortraitsOffError } from '../lib/portraits';
 import { RULES_MODES, deathSave, naturalOf, rollPlan } from '../dnd/rules';
-import { RollResult, planFor, resolveRoll, resultMessage } from '../engine/turn';
-import { applyReported, syncSlots } from '../engine/state';
+import { RollResult, narratorCheck, planFor, resolveRoll, resultMessage } from '../engine/turn';
+import { EngineActed, RESULT_TURN, applyReported, syncSlots } from '../engine/state';
+import { engineStep, needsIntent } from '../engine/intent';
+import { cleanNarration } from '../dnd/cleanNarration';
 import { resolveSkin, skinVars } from '../story/skins';
 import { turnRecallScores } from '../memory/recallService';
 import { REFEREE_PREFIX, buildDndContext, dndTurns, experienceMemory, maybeSummarizeExperience, memoryFromTurn } from '../dnd/memory';
@@ -279,6 +281,40 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
     setIsGenerating(true);
 
     try {
+      // Item 3: read what the player meant, and let the engine act before the narrator does.
+      // Rolled results, referee questions and turns with a check waiting skip this.
+      let turnExp = tempExp;
+      let engineFacts: string[] = [];
+      let engineActed: EngineActed = checkResolved ? RESULT_TURN : {};
+      if (!checkResolved && !tempExp.pendingCheck && tempExp.character.hp > 0 && !tempExp.concluded && needsIntent(text, tempExp.character, tempExp.gameWorldState)) {
+        const lastGm = [...currentExp.logs].reverse().find((l) => l.sender === 'dm')?.text;
+        const intent = await readIntent(tempExp.character, tempExp.gameWorldState, text, lastGm);
+        const latest = latestExpRef.current;
+        if (latest.id !== tempExp.id) return;
+        if (intent) {
+          const mode = rulesModeOf(tempExp);
+          const step = engineStep(intent, tempExp.character, tempExp.gameWorldState, mode);
+          const at = new Date().toISOString();
+          if (step.kind === 'clarify') {
+            onUpdateExperience({ ...latest, logs: [...latest.logs, { id: `msg_${uid()}`, sender: 'dm', text: step.question, timestamp: at }] });
+            return;
+          }
+          if (step.kind === 'roll') {
+            // An attack or spell goes straight to the roll card: the narrator speaks once it is rolled.
+            const notes: LogMessage[] = step.notes.map((n) => ({ id: `msg_${uid()}`, sender: 'system', text: `🎲 ${n}`, timestamp: at }));
+            onUpdateExperience({ ...latest, character: step.character, gameWorldState: step.world, pendingCheck: step.check, logs: [...latest.logs, ...notes] });
+            if (soundEnabled) playAlertSound();
+            return;
+          }
+          engineFacts = step.facts;
+          engineActed = { potion: intent.action === 'use_item', rest: intent.action === 'rest', fight: !!tempExp.gameWorldState.foes?.length && !['talk', 'look'].includes(intent.action) };
+          const downed = mode === 'full5e' && step.character.hp <= 0 && tempExp.character.hp > 0;
+          const character = downed ? { ...step.character, deathSaves: { successes: 0, failures: 0 } } : step.character;
+          const notes: LogMessage[] = step.facts.map((f) => ({ id: `msg_${uid()}`, sender: 'system', text: `🎲 ${f}`, timestamp: at }));
+          turnExp = { ...latest, character, gameWorldState: step.world, logs: [...latest.logs, ...notes] };
+          if (step.facts.length || step.character !== tempExp.character || step.world !== tempExp.gameWorldState) onUpdateExperience(turnExp);
+        }
+      }
       const tempMemory = experienceMemory(tempExp);
       const recallScores = await turnRecallScores(tempMemory, dndTurns(updatedLogs).slice(tempMemory.summarizedThrough));
       // 0.2 Director: at most one short note for this turn, plus fresh-language and names lines (code only).
@@ -290,8 +326,9 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
         category: tempExp.category,
         model: selectedModel,
         systemInstruction: tempExp.customSystemPrompt,
-        characterState: tempExp.character,
-        world: tempExp.gameWorldState,
+        characterState: turnExp.character,
+        world: turnExp.gameWorldState,
+        engineFacts,
         rulesMode: rulesModeOf(tempExp),
         diceRoll,
         storyOutline: tempExp.storyOutline,
@@ -302,7 +339,7 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
       const dmMsg: LogMessage = {
         id: `msg_${uid()}`,
         sender: 'dm',
-        text: data.text || 'The Game Master pauses thoughtfully...',
+        text: cleanNarration(data.text, [...currentExp.logs].reverse().find((l) => l.sender === 'dm')?.text) || 'The Game Master pauses thoughtfully...',
         timestamp: new Date().toISOString(),
         modelUsed: data.modelUsed || selectedModel,
         suggestedActions: data.suggestedActions && data.suggestedActions.length > 0
@@ -317,7 +354,8 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
       // The same check asked again right after it was rolled is a loop, not a new check (playtest D7).
       const justRolled = checkResolved ? currentExp.pendingCheck : null;
       const repeat = !!(justRolled && data.requiredCheck && justRolled.skill.toLowerCase() === data.requiredCheck.skill.toLowerCase());
-      const newCheck: PendingCheck | null = repeat ? null : data.requiredCheck || null;
+      // In a fight, the player picks their own attacks: the narrator can't hand the foes a second turn.
+      const newCheck: PendingCheck | null = repeat ? null : narratorCheck(data.requiredCheck, !!engineActed.fight && !!tempExp.gameWorldState.foes?.length);
 
       // The player may have left this campaign while the reply was on its way (S4).
       const finalExp = latestExpRef.current;
@@ -326,7 +364,7 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
 
       // 3. The engine checks what the reply reported (foes, HP in fights, potions, rests, flags),
       // then the hero sheet, world and alerts go through the rules module.
-      const engine = applyReported(finalExp.character, finalExp.gameWorldState, data.stateDelta, mode);
+      const engine = applyReported(finalExp.character, finalExp.gameWorldState, data.stateDelta, mode, Math.random, engineActed);
       if (engine.refused.length) console.info('[engine] refused:', engine.refused);
       const sheet = applyDelta(engine.character, engine.delta, mode);
       const updatedChar = syncSlots({ ...sheet.character }, mode);

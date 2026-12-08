@@ -201,3 +201,13 @@ describe('local game master prompt (D2)', () => {
     expect(p).toContain('XP_GAINED');
   });
 });
+
+describe('placeName', () => {
+  it('keeps the place when a reply only adds the time of day', async () => {
+    const { placeName } = await import('../applyTurn');
+    expect(placeName('The Old Mill Cellar, night', 'The Old Mill Cellar')).toBe('The Old Mill Cellar');
+    expect(placeName('The Old Mill Cellar', 'The Old Mill Cellar, night')).toBe('The Old Mill Cellar, night');
+    expect(placeName('The ruined observatory (Night)', 'The ruined observatory')).toBe('The ruined observatory');
+    expect(placeName('Side Alley', 'Night Market of Varn')).toBe('Side Alley');
+  });
+});

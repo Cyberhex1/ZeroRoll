@@ -187,6 +187,19 @@ export function gateAlerts(exp: Pick<Experience, 'storyOutline' | 'gameWorldStat
   return out;
 }
 
+const TIME_TAIL = /(\s*[,(–—-]\s*(at\s+)?(dawn|morning|afternoon|dusk|evening|night|midnight|noon|day)\)?)+\s*$/i;
+
+/**
+ * The location a reply reports, without the time of day the state block shows next to it
+ * ("The Old Mill Cellar, night"). Small models copy that line back, which renamed the
+ * place every turn; the old name is kept when only the time was added.
+ */
+export function placeName(reported: string, current?: string): string {
+  const bare = reported.replace(TIME_TAIL, '').trim() || reported.trim();
+  if (current && bare.toLowerCase() === current.replace(TIME_TAIL, '').trim().toLowerCase()) return current;
+  return bare;
+}
+
 /** World and progress changes from one reply: location, chapter on receipt, conclusion. */
 export function applyWorld(exp: Experience, delta: StateDelta | null | undefined, alerts: CourseChangeAlert[], turn?: number): Pick<Experience, 'gameWorldState' | 'concluded'> {
   const total = chapterCount(exp);
@@ -199,7 +212,7 @@ export function applyWorld(exp: Experience, delta: StateDelta | null | undefined
       ...exp.gameWorldState,
       currentChapter: Math.min(total, chapter),
       ...(chapter !== before && turn !== undefined ? { chapterStartedTurn: turn } : {}),
-      ...(delta?.locationUpdate ? { currentLocation: delta.locationUpdate } : {})
+      ...(delta?.locationUpdate ? { currentLocation: placeName(delta.locationUpdate, exp.gameWorldState.currentLocation) } : {})
     },
     concluded
   };

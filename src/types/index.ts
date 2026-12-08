@@ -268,6 +268,8 @@ export interface PendingCheck {
   weapon?: string;
   /** Spells: the spell cast. */
   spell?: string;
+  /** A check to get away from a fight: success ends it (the foes are left behind). */
+  escape?: boolean;
 }
 
 export interface CourseChangeAlert {

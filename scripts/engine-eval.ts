@@ -6,7 +6,9 @@
  *   NODE_USE_ENV_PROXY=1 GEMINI_MODEL=gemini-3.5-flash-lite npx vite-node scripts/engine-eval.ts [runs=1]
  *   EVAL_OUT=engine-eval.md (optional)
  *
- * Scenarios: a combat round, a failed skill check, and enemies arriving. About 2 calls each.
+ * Scenarios: a combat round, a failed skill check, and enemies arriving (about 2 calls each), then
+ * PR 2's intent reads (one Flash-Lite call per message) and a potion drunk mid-fight (2 calls).
+ * EVAL_ONLY=intent runs only the PR 2 part.
  * The key is read from GEMINI_API_KEY only and never printed.
  */
 import { writeFileSync } from 'node:fs';
@@ -38,6 +40,8 @@ const { applyDelta } = await import('../src/dnd/applyTurn');
 const { addFoes } = await import('../src/engine/combat');
 const { applyReported } = await import('../src/engine/state');
 const { planFor, resolveRoll, resultMessage } = await import('../src/engine/turn');
+const { readIntent } = await import('../src/lib/geminiService');
+const { engineStep } = await import('../src/engine/intent');
 
 type Exp = import('../src/types').Experience;
 type Check = import('../src/types').PendingCheck;
@@ -139,8 +143,63 @@ async function ambush(): Promise<Result> {
   return r;
 }
 
+
+const wizardHero: Exp['character'] = { ...hero, name: 'Ivo', roleClass: 'Wizard', spells: ['Fire Bolt', 'Magic Missile', 'Sleep'], inventory: [{ id: 'q', name: 'Quarterstaff', type: 'weapon', quantity: 1, isEquipped: true }, { id: 'p', name: 'Healing Potion', type: 'potion', quantity: 1 }] };
+
+/** PR 2: does the intent call read plain player messages the way a person would? */
+async function intents(): Promise<Result> {
+  const r: Result = { scenario: 'Intent reads', checks: [], transcript: [] };
+  const fight = campaign('Two goblins circle you, blades low.', ['Goblin x2']).gameWorldState;
+  const calm = { ...campaign('The miller\'s daughter, Mara, wrings her apron by the cold hearth.').gameWorldState, npcsPresent: [{ name: 'Mara' }] };
+  const cases: Array<[string, Exp['character'], typeof fight, string, string?]> = [
+    ['I slash at the one on the left', hero, fight, 'attack', 'Goblin'],
+    ['fire bolt the second goblin', wizardHero, fight, 'cast', 'Goblin 2'],
+    ['quick, I gulp down my healing potion', wizardHero, fight, 'use_item'],
+    ['I back away toward the door', hero, fight, 'move'],
+    ['"Drop your blades and I let you live," I tell them', hero, fight, 'talk'],
+    ['I ask Mara when she last saw her father', hero, calm, 'talk'],
+    ['we bed down here for the night', hero, calm, 'rest'],
+    ['I punch Mara', hero, calm, 'attack', 'Mara'],
+    ['hmm', hero, calm, 'unclear']
+  ];
+  for (const [msg, c, w, want, target] of cases) {
+    const intent = await readIntent(c, w, msg);
+    const got = !intent ? 'failed' : intent.clear ? intent.action : 'unclear';
+    const ok = got === want && (!target || (intent?.target ?? '').toLowerCase().includes(target.toLowerCase()));
+    r.checks.push([`"${msg}" -> ${want}${target ? ` ${target}` : ''}`, ok]);
+    r.transcript.push(`"${msg}" -> ${JSON.stringify(intent)}`);
+  }
+  return r;
+}
+
+/** PR 2: drinking a potion mid-fight; the goblin gets its turn and the narrator tells both. */
+async function potionInFight(): Promise<Result> {
+  const r: Result = { scenario: 'Potion mid-fight', checks: [], transcript: [] };
+  const exp = campaign('A goblin snarls and jabs at you; your side burns where its blade bit.', ['Goblin']);
+  exp.character = { ...hero, hp: 9 };
+  const text = 'I step back and drink my healing potion';
+  const intent = await readIntent(exp.character, exp.gameWorldState, text);
+  r.transcript.push(`Intent: ${JSON.stringify(intent)}`);
+  if (!intent) return { ...r, checks: [['intent read', false]] };
+  const step = engineStep(intent, exp.character, exp.gameWorldState, 'full5e');
+  if (step.kind !== 'narrate') return { ...r, checks: [['engine narrates a potion', false]] };
+  r.transcript.push(`Engine facts: ${step.facts.join(' ')}`);
+  const logs = [...exp.logs, { id: 'p1', sender: 'player' as const, text, timestamp: now() }];
+  const temp = { ...exp, character: step.character, gameWorldState: step.world, logs };
+  const data = await executeActionTurn({ contents: buildDndContext(temp, logs).contents, category: 'dnd', model, characterState: temp.character, world: temp.gameWorldState, rulesMode: 'full5e', storyOutline: temp.storyOutline, engineFacts: step.facts });
+  r.transcript.push(`GM: ${line(data.text)}`);
+  const hit = step.facts.some((f) => /HIT/.test(f));
+  const t = data.text.toLowerCase();
+  r.checks.push(['Potion healed in code', step.character.hp > 9 || step.facts.some((f) => /heals/.test(f))]);
+  r.checks.push(['Narration mentions the drink', /\b(potion|drink|drank|gulp|swallow|vial|flask)\b/.test(t)]);
+  r.checks.push([hit ? 'Narration shows the goblin hitting' : 'Narration shows the goblin missing', hit ? /\b(hit|bite|bites|cut|cuts|slash|graze|grazes|stab|catch|catches|pain|blood|wound)/.test(t) : /\b(miss|misses|wide|dodge|twist|glance|glances|parr|clang|scrape|whistles past|harmless)/.test(t) || !/\b(cuts you|stabs you|wounds you)\b/.test(t)]);
+  r.checks.push(['No HP numbers in the story', !/\b\d+\s*(hp|hit points)\b/i.test(data.text)]);
+  r.checks.push(['GM did not change HP itself', !(data.stateDelta?.hpDelta)]);
+  return r;
+}
+
 for (let i = 0; i < runs; i++) {
-  for (const s of [combat, failedCheck, ambush]) {
+  for (const s of process.env.EVAL_ONLY === 'intent' ? [intents, potionInFight] : [combat, failedCheck, ambush, intents, potionInFight]) {
     try {
       results.push(await s());
     } catch (e) {

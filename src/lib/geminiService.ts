@@ -6,6 +6,7 @@ import { currentStateBlock } from '../dnd/memory';
 import { leadAlert, normaliseMarkers, parseGmReply } from '../dnd/turnParser';
 import { RulesMode, rulesLine } from '../dnd/rules';
 import { localCallFor } from '../desktop/localModel';
+import { INTENT_SCHEMA, INTENT_SYSTEM, Intent, intentPrompt, parseIntent, factsBlock } from '../engine/intent';
 import { LOCAL_DND_REPLY_TOKENS } from '../dnd/memory';
 import {
   ExperienceCategory,
@@ -13,6 +14,7 @@ import {
   ActionTurnResult,
   DMStoryOutline,
   CampaignInspiration,
+  CharacterSheet,
   GameWorldState
 } from '../types';
 
@@ -579,6 +581,35 @@ export async function executeJsonPrompt<T>(
 }
 
 /**
+ * Item 3: the intent call. A short JSON reply on the basic tier (Flash-Lite on Gemini) that says
+ * what the player meant; the engine (src/engine/intent.ts) decides what happens. Returns null when
+ * the call fails, and the turn is narrated as before: the intent call never blocks a turn.
+ */
+export async function readIntent(character: CharacterSheet, world: Partial<GameWorldState> | undefined, text: string, lastGm?: string, signal?: AbortSignal): Promise<Intent | null> {
+  try {
+    const raw = await executeJsonPrompt<unknown>(
+      {
+        systemPrompt: INTENT_SYSTEM,
+        userPrompt: intentPrompt(character, world, text, lastGm),
+        temperature: 0,
+        thinking: 'minimal',
+        maxTokens: 160,
+        schema: INTENT_SCHEMA,
+        tier: 'basic',
+        feature: 'Reading your action',
+        timeoutMs: 20_000,
+        signal
+      },
+      (v) => !!v && typeof v === 'object' && typeof (v as { action?: unknown }).action === 'string'
+    );
+    return parseIntent(raw);
+  } catch (err) {
+    console.info('[intent] skipped:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+/**
  * Records a failed AI feature so the player sees it (banner + navbar badge),
  * and returns the classified error.
  */
@@ -776,7 +807,7 @@ RULES
 - The player controls the hero. Never decide, act or speak for the hero. Describe the world and the other characters, then stop and let the player choose.
 - CURRENT STATE is true. The hero only uses items they carry. Items, conditions and location change only through a STATE_UPDATE block.
 - Ask for a roll only with a CHECK_REQUIRED block, never in the story text. After a roll result, narrate what it caused; don't ask for the same check again.
-- Fights: when enemies show up, list them in FOES_APPEAR. When the hero attacks or casts at a foe, ask with a CHECK_REQUIRED block (TYPE attack or spell, with TARGET). The app rolls for both sides and sends the RESULT lines. Narrate exactly those: a MISS misses, a HIT hits for that damage, a foe at 0 HP dies. Never decide hits or damage yourself, and never write HP_DELTA during a fight. Tell results as story, with no numbers, HP or dice in the text.
+- Fights: when enemies show up, list them in FOES_APPEAR. When the hero attacks or casts at a foe, ask with a CHECK_REQUIRED block (TYPE attack or spell, with TARGET). The app rolls for both sides and sends the RESULT lines. Narrate exactly those: a MISS misses, a HIT hits for that damage, a foe at 0 HP dies. Never decide hits or damage yourself, and never write HP_DELTA during a fight. Tell results as story, with no numbers, HP or dice in the text. ENGINE RESULTS lines (a foe's attack, a potion, a rest) already happened: narrate them too.
 - Move to the next chapter only when this chapter's goal is resolved. End the story only in the final chapter.
 - Give new characters names that fit the setting.
 - A DIRECTOR NOTE in the player message is from the story's director: follow it this turn; never mention it.
@@ -828,7 +859,7 @@ Always end the reply with three short actions the player could take next:
 }
 
 /** Repeated at the end of a local model's prompt, where small models pay the most attention. */
-export const LOCAL_TURN_REMINDER = 'Now write the next part of the story (120 to 250 words) in reply to the player. If RESULT lines came with the message, narrate exactly what they say. Then add any block that applies: a used or given-away item goes in ITEMS_LOST, new enemies in FOES_APPEAR, an attack or a needed roll in CHECK_REQUIRED. Finish with ---OPTIONS--- and three actions.';
+export const LOCAL_TURN_REMINDER = 'Now write the next part of the story (120 to 250 words) in reply to the player. If RESULT or ENGINE RESULTS lines came with the message, narrate exactly what they say. Then add any block that applies: a used or given-away item goes in ITEMS_LOST, new enemies in FOES_APPEAR, an attack or a needed roll in CHECK_REQUIRED. Finish with ---OPTIONS--- and three actions.';
 
 /**
  * Executes a player's narrative turn with the configured AI provider or procedural fallback.
@@ -853,6 +884,8 @@ export async function executeActionTurn(params: {
    * 0.2 Director (src/forge/turnContext.ts): this turn's note and fresh-language line. Sent in the player message, so they read as "this turn". Ignored by the referee.
    */
   director?: { note?: string; language?: string; context?: { turn: number; palette?: string; dna?: { title: string; dna: string } } };
+  /** What the engine already decided this turn (foes' attacks, a potion, a rest), narrated as true. */
+  engineFacts?: string[];
 }): Promise<ActionTurnResult> {
   const { contents, category, model, systemInstruction, characterState, diceRoll, inspiration, purpose = 'turn' } = params;
   const isReferee = purpose === 'referee';
@@ -895,6 +928,7 @@ FIGHTS AND DICE (the app owns the rules):
 - When enemies appear, list them in FOES_APPEAR. The app gives each one stats; CURRENT STATE shows their HP.
 - When the hero attacks or casts a spell at a foe, ask for it with a CHECK_REQUIRED block (TYPE: attack or spell, TARGET, and WEAPON or SPELL). Do not narrate the outcome yet.
 - The app rolls for the hero and the foes and sends RESULT lines such as "Attack roll 17 vs AC 13: HIT. 8 slashing damage. Goblin at 0 HP: dies." Narrate exactly what they say. A MISS can never become a hit, a FAIL never a success, and only foes the RESULT lines hit are hurt.
+- ENGINE RESULTS lines in the player message (foes striking back, a potion drunk, a rest) already happened this turn. Narrate them as told, after the hero's action.
 - Never write HP_DELTA during a fight; the dice decide damage. Use it only outside fights, for falls, traps or poison.
 - Tell results as story: no numbers, HP, AC or dice in the story text.
 - Foes go in FOES_APPEAR only when they first show up, never in NPCS_PRESENT.
@@ -966,7 +1000,7 @@ At the end, provide 3 suggested actions formatted as:
       const directorBlock = director ? (localCtx ? [director.note] : [director.note, director.language]).filter(Boolean).join('\n') : '';
       const userMessage = `${stateSheet ? `${stateSheet}\n\n` : ''}${directorBlock ? `${directorBlock}\n\n` : ''}${/Recent Story Log:/.test(contents) || isReferee ? contents : `Recent Story Log:\n${contents}`}
 
-${diceRoll ? `[PLAYER ROLLED ${diceRoll.formula} = ${diceRoll.total} (${diceRoll.isNat20 ? 'NATURAL 20 CRITICAL SUCCESS!' : diceRoll.isNat1 ? 'NATURAL 1 CRITICAL FUMBLE!' : 'Roll result'})]` : ''}${localCtx && !isReferee ? `\n\n${LOCAL_TURN_REMINDER}` : ''}`;
+${params.engineFacts?.length && !isReferee ? `\n${factsBlock(params.engineFacts)}\n` : ''}${diceRoll ? `[PLAYER ROLLED ${diceRoll.formula} = ${diceRoll.total} (${diceRoll.isNat20 ? 'NATURAL 20 CRITICAL SUCCESS!' : diceRoll.isNat1 ? 'NATURAL 1 CRITICAL FUMBLE!' : 'Roll result'})]` : ''}${localCtx && !isReferee ? `\n\n${LOCAL_TURN_REMINDER}` : ''}`;
 
       let text = await executeUniversalPrompt({
         systemPrompt: promptInstruction,

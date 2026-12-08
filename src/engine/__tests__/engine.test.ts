@@ -167,6 +167,16 @@ describe('rests and reported changes', () => {
     expect(applyReported(fighter, world(), { itemsLost: ['Magic Lamp'] }, 'full5e', seq()).delta?.itemsLost).toEqual([]);
   });
 
+  it('does not drink a second potion or rest twice when the engine already did it this turn', () => {
+    const hurt = { ...fighter, hp: 10 };
+    const r = applyReported(hurt, world(), { itemsLost: ['Healing Potion'], hpDelta: 8, rest: 'short' }, 'full5e', seq(), { potion: true, rest: true });
+    expect(r.character).toBe(hurt);
+    expect(r.delta?.itemsLost).toEqual([]);
+    expect(r.delta?.hpDelta).toBe(0);
+    expect(r.delta?.rest).toBeUndefined();
+    expect(r.refused).toEqual(['potion already drunk by the engine this turn', 'rest already taken by the engine this turn']);
+  });
+
   it('keeps foes, who is present, flags and time', () => {
     const r = applyReported(fighter, world(), { foesAppear: ['Bandit x2'], npcsPresent: ['Mara (Friendly)', 'Old Tom'], flagsSet: ['Promised to find Mara\'s brother'], timeOfDay: 'sunset' }, 'full5e', seq());
     expect(r.world.foes!.map((f) => f.name)).toEqual(['Bandit 1', 'Bandit 2']);

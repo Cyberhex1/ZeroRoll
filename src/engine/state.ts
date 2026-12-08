@@ -134,14 +134,27 @@ export interface EngineTurn {
  * potions. While foes are in the scene the model's HP changes are ignored: damage comes from
  * the dice. Outside a fight one reply may take at most half the hero's max HP.
  */
+export interface EngineActed {
+  potion?: boolean;
+  rest?: boolean;
+  /** A fight turn the engine resolved: foes leave only by the dice. */
+  fight?: boolean;
+}
+
+/** What the engine already settled when the reply narrates a rolled result: everything. */
+export const RESULT_TURN: EngineActed = { potion: true, rest: true, fight: true };
+
 export function applyReported(
   c0: CharacterSheet,
   world0: GameWorldState,
   delta0: StateDelta | null | undefined,
   mode: RulesMode,
   rand: Rand = Math.random,
-  /** The engine already drank the potion or took the rest this turn (intent call); the narrator's report of it is not a second one. */
-  engineActed: { potion?: boolean; rest?: boolean } = {}
+  /**
+   * What the engine already decided this turn (intent call, or a rolled result): the narrator's
+   * report of a potion or rest is not a second one, and in a fight only the dice remove foes.
+   */
+  engineActed: EngineActed = {}
 ): EngineTurn {
   let c = c0;
   let world: GameWorldState = { ...world0 };
@@ -151,6 +164,11 @@ export function applyReported(
   const delta: StateDelta = { ...delta0 };
   const inFight = (world0.foes ?? []).length > 0;
 
+  if (delta.foesGone?.length && engineActed.fight) {
+    const living = delta.foesGone.filter((n) => (findFoe(world.foes ?? [], n)?.hp ?? 0) > 0);
+    for (const n of living) refused.push(`${n} removed mid-fight (the dice decide who falls)`);
+    delta.foesGone = delta.foesGone.filter((n) => !living.includes(n));
+  }
   if (delta.foesGone?.length) {
     // A foe a spell put to sleep or held cannot walk off; it stays until it is beaten or wakes.
     const stuck = delta.foesGone.filter((n) => { const f = findFoe(world.foes ?? [], n); return !!f?.condition && !f.condition.acts; });

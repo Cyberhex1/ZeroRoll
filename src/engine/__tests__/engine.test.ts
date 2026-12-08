@@ -203,6 +203,15 @@ describe('rests and reported changes', () => {
     expect(r.refused).toEqual(['potion already drunk by the engine this turn', 'rest already taken by the engine this turn']);
   });
 
+  it('in a fight the engine settled, only the dice remove foes', () => {
+    const w = world(['Goblin x2']);
+    const r = applyReported(fighter, w, { foesGone: ['Goblin 1'] }, 'full5e', seq(), { fight: true });
+    expect(r.world.foes).toHaveLength(2);
+    expect(r.refused).toEqual(['Goblin 1 removed mid-fight (the dice decide who falls)']);
+    // Outside a settled fight (they flee after a parley), they may go.
+    expect(applyReported(fighter, w, { foesGone: ['Goblin 1'] }, 'full5e', seq()).world.foes).toHaveLength(1);
+  });
+
   it('keeps foes, who is present, flags and time', () => {
     const r = applyReported(fighter, world(), { foesAppear: ['Bandit x2'], npcsPresent: ['Mara (Friendly)', 'Old Tom'], flagsSet: ['Promised to find Mara\'s brother'], timeOfDay: 'sunset' }, 'full5e', seq());
     expect(r.world.foes!.map((f) => f.name)).toEqual(['Bandit 1', 'Bandit 2']);

@@ -67,7 +67,7 @@ export function normaliseMarkers(text: string): string {
   }).replace(INLINE_FIELD, '\n$1:');
 }
 
-const FIELD_NAMES = 'HP_DELTA|ITEMS_GAINED|ITEMS_LOST|CONDITIONS_ADDED|CONDITIONS_REMOVED|GOLD_DELTA|XP_GAINED|SPELLS_GAINED|LOCATION|TITLE|TYPE|SUBTITLE|DESCRIPTION|SKILL|STAT|DC|REASON|ADVANTAGE|EVOLVED|PHYSICAL_DESCRIPTION';
+const FIELD_NAMES = 'HP_DELTA|ITEMS_GAINED|ITEMS_LOST|CONDITIONS_ADDED|CONDITIONS_REMOVED|GOLD_DELTA|XP_GAINED|SPELLS_GAINED|LOCATION|TITLE|TYPE|SUBTITLE|DESCRIPTION|SKILL|STAT|DC|REASON|ADVANTAGE|EVOLVED|PHYSICAL_DESCRIPTION|FOES_APPEAR|FOES_GONE|NPCS_PRESENT|FLAGS_SET|FLAGS_CLEARED|TIME|REST|TARGET|WEAPON|SPELL|CHECK_TYPE';
 /** Fields written on one line ("HP_DELTA: -40 ITEMS_LOST: [...]") are split onto their own lines. */
 const INLINE_FIELD = new RegExp(`[ \\t]+(${FIELD_NAMES}):`, 'g');
 
@@ -146,6 +146,18 @@ export function parseGmReply(raw: string): ParsedGmReply {
     d.spellsGained = [...(d.spellsGained ?? []), ...parseList(field(b, 'SPELLS_GAINED'))];
     const loc = field(b, 'LOCATION');
     if (loc && !/^(none|unchanged|same|n\/a)$/i.test(loc)) d.locationUpdate = loc.replace(/^<|>$/g, '');
+    // Engine fields (src/engine/state.ts checks them before they apply).
+    const list = (name: string) => parseList(field(b, name));
+    if (list('FOES_APPEAR').length) d.foesAppear = [...(d.foesAppear ?? []), ...list('FOES_APPEAR')];
+    if (list('FOES_GONE').length) d.foesGone = [...(d.foesGone ?? []), ...list('FOES_GONE')];
+    if (field(b, 'NPCS_PRESENT') !== undefined) d.npcsPresent = list('NPCS_PRESENT');
+    if (list('FLAGS_SET').length) d.flagsSet = [...(d.flagsSet ?? []), ...list('FLAGS_SET')];
+    if (list('FLAGS_CLEARED').length) d.flagsCleared = [...(d.flagsCleared ?? []), ...list('FLAGS_CLEARED')];
+    const time = field(b, 'TIME');
+    if (time && !/^(none|unchanged|same|n\/a)$/i.test(time)) d.timeOfDay = time;
+    const rest = (field(b, 'REST') ?? '').toLowerCase();
+    if (/^long/.test(rest)) d.rest = 'long';
+    else if (/^short/.test(rest)) d.rest = 'short';
     delta = d;
   }
 
@@ -159,15 +171,7 @@ export function parseGmReply(raw: string): ParsedGmReply {
   }));
 
   const checkBlock = blocks(text, 'CHECK_REQUIRED')[0];
-  const check: PendingCheck | null = checkBlock
-    ? {
-        skill: field(checkBlock, 'SKILL') || 'Perception',
-        stat: (field(checkBlock, 'STAT') || '').toLowerCase().slice(0, 3) || undefined,
-        dc: Math.min(30, Math.max(5, num(field(checkBlock, 'DC')) || 12)),
-        reason: field(checkBlock, 'REASON') || 'Resolve the challenge.',
-        ...(/^adv/i.test(field(checkBlock, 'ADVANTAGE') ?? '') ? { roll: 'advantage' as const } : /^dis/i.test(field(checkBlock, 'ADVANTAGE') ?? '') ? { roll: 'disadvantage' as const } : {})
-      }
-    : null;
+  const check: PendingCheck | null = checkBlock ? parseCheck(checkBlock) : null;
 
   let avatarEvolution: AvatarEvolution | null = null;
   for (const b of blocks(text, 'AVATAR_EVOLUTION')) {
@@ -187,6 +191,36 @@ export function parseGmReply(raw: string): ParsedGmReply {
 
   return { text, delta, alerts, check, avatarEvolution, options };
 }
+
+const CHECK_KINDS: Record<string, PendingCheck['kind']> = { attack: 'attack', save: 'save', saving_throw: 'save', spell: 'spell', cast: 'spell', check: 'check' };
+
+/** A CHECK_REQUIRED block: an ability check, a saving throw, an attack on a foe or a spell. */
+export function parseCheck(b: string): PendingCheck {
+  const skill = field(b, 'SKILL') || 'Perception';
+  const rawType = (field(b, 'CHECK_TYPE') ?? field(b, 'TYPE') ?? '').toLowerCase().trim().replace(/[\s-]+/g, '_');
+  const spell = clean(field(b, 'SPELL'));
+  let kind: PendingCheck['kind'] = CHECK_KINDS[rawType];
+  if (!kind) kind = spell ? 'spell' : /\battack\b/i.test(skill) ? 'attack' : /saving throw|\bsave\b/i.test(skill) ? 'save' : 'check';
+  const target = clean(field(b, 'TARGET'));
+  const weapon = clean(field(b, 'WEAPON'));
+  const adv = field(b, 'ADVANTAGE') ?? '';
+  return {
+    skill,
+    stat: (field(b, 'STAT') || '').toLowerCase().slice(0, 3) || undefined,
+    dc: Math.min(30, Math.max(5, num(field(b, 'DC')) || 12)),
+    reason: field(b, 'REASON') || 'Resolve the challenge.',
+    ...(/^adv/i.test(adv) ? { roll: 'advantage' as const } : /^dis/i.test(adv) ? { roll: 'disadvantage' as const } : {}),
+    ...(kind !== 'check' ? { kind } : {}),
+    ...(target ? { target } : {}),
+    ...(weapon ? { weapon } : {}),
+    ...(spell ? { spell } : {})
+  };
+}
+
+const clean = (s?: string) => {
+  const v = (s ?? '').trim().replace(/^<|>$/g, '').replace(/^["']|["']$/g, '');
+  return v && !/^(none|n\/a|-)$/i.test(v) ? v : undefined;
+};
 
 /** The alert to show: a conclusion or chapter change outranks any other kind. */
 export function leadAlert(alerts: CourseChangeAlert[]): CourseChangeAlert | null {

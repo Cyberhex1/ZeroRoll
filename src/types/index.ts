@@ -76,6 +76,8 @@ export interface CharacterSheet {
   proficiencies?: string[];
   /** Full 5e, while at 0 HP. */
   deathSaves?: { successes: number; failures: number };
+  /** Full 5e casters: slots per spell level, kept by the engine (src/engine). Missing means the class's full slots. */
+  spellSlots?: Array<{ level: number; max: number; used: number }>;
 }
 
 export interface StateDelta {
@@ -89,6 +91,19 @@ export interface StateDelta {
   goldDelta?: number;
   /** Full 5e only. */
   xpGained?: number;
+  /** Foes that joined the scene, e.g. "Goblin x2" or "Shadow beast (tough)". The engine gives them stats. */
+  foesAppear?: string[];
+  /** Foes that fled, surrendered or left (not killed: the engine tracks kills). */
+  foesGone?: string[];
+  /** Named characters in the scene now, e.g. "Mara (friendly)". Replaces the list. */
+  npcsPresent?: string[];
+  /** Quest flags set or cleared. */
+  flagsSet?: string[];
+  flagsCleared?: string[];
+  /** One of the engine's times of day. */
+  timeOfDay?: string;
+  /** A short or long rest the hero takes; the engine applies it. */
+  rest?: 'short' | 'long';
 }
 
 export interface DiceRollResult {
@@ -204,6 +219,34 @@ export interface GameWorldState {
   currentChapter?: number;
   /** The player turn the current chapter began on, so a chapter can't end on its first turn. */
   chapterStartedTurn?: number;
+  /** Engine state (src/engine): quest flags, who is in the scene, and the foes with their stats. */
+  questFlags?: string[];
+  npcsPresent?: Array<{ name: string; attitude?: string }>;
+  foes?: Foe[];
+}
+
+/** A foe in the scene, with stats the engine gave it (src/engine/srd.ts). */
+export interface Foe {
+  id: string;
+  name: string;
+  hp: number;
+  maxHp: number;
+  ac: number;
+  attack: { name: string; bonus: number; dice: string; type: string; count: number };
+  mods: Record<'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha', number>;
+  /** A condition a spell put on it (Sleep, Hold Person...): while it lasts the foe may not act. */
+  condition?: FoeCondition;
+}
+
+export interface FoeCondition {
+  /** As the narrator reads it: asleep, paralyzed, charmed, restrained. */
+  name: string;
+  /** False: the foe skips its turns. True (restrained): it still attacks, at disadvantage. */
+  acts?: boolean;
+  /** Ends when the foe takes damage (Sleep, Charm Person). */
+  endsOnDamage?: boolean;
+  /** The foe repeats the save at the end of each of its turns (Hold Person). */
+  save?: { ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; dc: number };
 }
 
 export interface PendingCheck {
@@ -214,8 +257,17 @@ export interface PendingCheck {
   difficultyLabel?: 'Easy' | 'Medium' | 'Hard' | 'Very Hard' | 'Heroic';
   /** Full 5e: roll two d20s and keep the better or worse. */
   roll?: 'advantage' | 'disadvantage';
-  /** A death saving throw at 0 HP (Full 5e) rather than a check the GM called. */
-  kind?: 'check' | 'death_save';
+  /**
+   * A death saving throw at 0 HP (Full 5e), an attack on a foe, a saving throw, or a spell,
+   * rather than an ability check. The engine resolves attacks and spells (src/engine).
+   */
+  kind?: 'check' | 'death_save' | 'attack' | 'save' | 'spell';
+  /** Attacks and spells: the foe aimed at. */
+  target?: string;
+  /** Attacks: the weapon used (else the equipped one). */
+  weapon?: string;
+  /** Spells: the spell cast. */
+  spell?: string;
 }
 
 export interface CourseChangeAlert {

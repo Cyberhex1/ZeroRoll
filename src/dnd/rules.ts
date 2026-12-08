@@ -57,10 +57,11 @@ const ABILITY_WORDS: Array<[RegExp, Ability]> = [
 
 /** The ability a check uses: the stated one if valid, else the skill's, else Wisdom. */
 export function abilityForCheck(skill: string, stated?: string): Ability {
-  const s = (stated ?? '').toLowerCase().trim().slice(0, 3) as Ability;
-  if (ABILITIES.includes(s)) return s;
+  // A named skill uses its own ability: small models pair them wrongly ("Perception", DEX).
   const k = skill.toLowerCase();
   for (const [name, ab] of Object.entries(SKILLS)) if (k.includes(name)) return ab;
+  const s = (stated ?? '').toLowerCase().trim().slice(0, 3) as Ability;
+  if (ABILITIES.includes(s)) return s;
   for (const [re, ab] of ABILITY_WORDS) if (re.test(k)) return ab;
   return 'wis';
 }
@@ -171,8 +172,8 @@ export function gainXp(c: CharacterSheet & { xp?: number }, amount: number): { c
 /** One line for the prompt, so the model knows which rules are in force. */
 export function rulesLine(mode: RulesMode): string {
   return mode === 'full5e'
-    ? 'RULES: Full 5e. Call checks with the skill and DC; the app adds proficiency and handles advantage. Award XP with XP_GAINED in STATE_UPDATE. At 0 HP the hero makes death saves; do not kill or revive them yourself.'
-    : 'RULES: Narrative dice. Checks are a d20 plus the ability modifier against a DC. Track only HP and conditions; do not mention XP, levels, proficiency or armour class.';
+    ? 'RULES: Full 5e. Call checks with the skill and DC; the app adds proficiency, handles advantage, rolls attacks, damage and saves, and spends spell slots. Award XP with XP_GAINED in STATE_UPDATE. At 0 HP the hero makes death saves; do not kill or revive them yourself.'
+    : 'RULES: Narrative dice. Checks are a d20 plus the ability modifier against a DC; the app rolls attacks and damage. Track only HP and conditions; do not mention XP, levels, proficiency or armour class.';
 }
 
 /** Roles that cast spells or wield real supernatural power. Checked before NON_CASTER. */

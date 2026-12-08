@@ -24,7 +24,9 @@ import { complete } from '../ai/router';
 import { applyDelta, applyWorld, gateAlerts, nextAlert, rulesModeOf } from '../dnd/applyTurn';
 import { leadAlert } from '../dnd/turnParser';
 import { PortraitsOffError } from '../lib/portraits';
-import { RULES_MODES, checkOutcome, deathSave, naturalOf, planCheck, rollPlan } from '../dnd/rules';
+import { RULES_MODES, deathSave, naturalOf, rollPlan } from '../dnd/rules';
+import { RollResult, planFor, resolveRoll, resultMessage } from '../engine/turn';
+import { applyReported, syncSlots } from '../engine/state';
 import { resolveSkin, skinVars } from '../story/skins';
 import { turnRecallScores } from '../memory/recallService';
 import { REFEREE_PREFIX, buildDndContext, dndTurns, experienceMemory, maybeSummarizeExperience, memoryFromTurn } from '../dnd/memory';
@@ -103,9 +105,12 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
   };
   const mode = rulesModeOf(experience);
   const skin = React.useMemo(() => resolveSkin(experience.category), [experience.category]);
-  const pendingPlan = experience.pendingCheck && experience.pendingCheck.kind !== 'death_save'
-    ? planCheck(experience.character, experience.pendingCheck.skill, experience.pendingCheck.stat, mode, experience.pendingCheck.roll)
-    : null;
+  const pendingPlan = experience.pendingCheck ? planFor(experience.character, experience.pendingCheck, mode) : null;
+  const pendingLabel = experience.pendingCheck && experience.pendingCheck.kind !== 'death_save' && experience.pendingCheck.kind !== 'check' && experience.pendingCheck.kind
+    ? pendingPlan
+      ? `Roll ${pendingPlan.label} (d20 ${pendingPlan.formula.replace(/^\S*d20(kh1|kl1)?/, '') || '+0'}: ${pendingPlan.breakdown}${pendingPlan.roll !== 'normal' ? `, ${pendingPlan.roll}` : ''})`
+      : `Cast ${experience.pendingCheck.spell || experience.pendingCheck.skill}${experience.pendingCheck.target ? ` at ${experience.pendingCheck.target}` : ''}`
+    : undefined;
   const lockedReason = experience.concluded
     ? experience.concluded.reason === 'death'
       ? `${experience.character.name} has died. The story of this book is over.`
@@ -319,15 +324,18 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
       if (finalExp.id !== tempExp.id) return;
       const mode = rulesModeOf(finalExp);
 
-      // 3. Hero sheet, world and alerts, all through the rules module.
-      const sheet = applyDelta(finalExp.character, data.stateDelta, mode);
-      const updatedChar = { ...sheet.character };
+      // 3. The engine checks what the reply reported (foes, HP in fights, potions, rests, flags),
+      // then the hero sheet, world and alerts go through the rules module.
+      const engine = applyReported(finalExp.character, finalExp.gameWorldState, data.stateDelta, mode);
+      if (engine.refused.length) console.info('[engine] refused:', engine.refused);
+      const sheet = applyDelta(engine.character, engine.delta, mode);
+      const updatedChar = syncSlots({ ...sheet.character }, mode);
       // The new look is saved whether or not a portrait is drawn (playtest D20).
       const evoNewDesc = data.avatarEvolution?.evolved ? data.avatarEvolution.updatedPhysicalDescription : undefined;
       if (evoNewDesc) updatedChar.physicalDescription = evoNewDesc;
-      const world = applyWorld(finalExp, data.stateDelta, alerts, turnNumber);
+      const world = applyWorld({ ...finalExp, gameWorldState: engine.world }, engine.delta, alerts, turnNumber);
       const now = new Date().toISOString();
-      const ruleNotes: LogMessage[] = sheet.notes.map((text) => ({ id: `msg_${uid()}`, sender: 'system', text: `🎲 ${text}`, timestamp: now }));
+      const ruleNotes: LogMessage[] = [...engine.notes, ...sheet.notes].map((text) => ({ id: `msg_${uid()}`, sender: 'system', text: `🎲 ${text}`, timestamp: now }));
       // Twists, ambushes and chapter titles stay in the log after the alert is dismissed (playtest D21).
       // A chapter change also marks where the new chapter starts, for the chapter list and the divider.
       const movedTo = world.gameWorldState.currentChapter ?? 1;
@@ -340,7 +348,9 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
         ...(a.type === 'chapter_transition' && moved ? { marker: chapterMarker(finalExp, movedTo) } : {})
       }));
       // Full 5e: dropping to 0 HP starts death saves, which take over the check slot.
-      const deathCheck: PendingCheck | null = sheet.downed
+      // The engine may have dropped the hero during the rolled round, before this reply.
+      const stillDying = mode === 'full5e' && updatedChar.hp <= 0 && !!updatedChar.deathSaves && !finalExp.concluded;
+      const deathCheck: PendingCheck | null = sheet.downed || stillDying
         ? { skill: 'Death Saving Throw', dc: 10, reason: 'The hero is down at 0 HP.', kind: 'death_save' }
         : null;
 
@@ -359,7 +369,7 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
         logs: [...finalExp.logs, dmMsg, ...alertNotes, ...ruleNotes],
         activeAlert: nextAlert(checkResolved ? null : finalExp.activeAlert, newAlert),
         pendingCheck: deathCheck || newCheck || (checkResolved ? null : finalExp.pendingCheck),
-        director: updateDirector(finalExp, { text: dmMsg.text, check: !!data.requiredCheck, hpDelta: data.stateDelta?.hpDelta ?? 0 }, turnNumber, direction.note)
+        director: updateDirector(finalExp, { text: dmMsg.text, check: !!data.requiredCheck, hpDelta: engine.delta?.hpDelta ?? 0 }, turnNumber, direction.note)
       };
       onUpdateExperience(afterTurn);
       // Scene art for key moments, painted after the turn is on screen (never delays the reply).
@@ -455,16 +465,33 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
     }
   };
 
-  /** Rolls a check under the campaign's rules mode. */
+  /** Rolls a check under the campaign's rules mode. Spells that need no d20 are resolved by the engine right away. */
   const rollCheck = (check: PendingCheck) => {
     const exp = latestExpRef.current;
     if (check.kind === 'death_save') {
       setActiveRoll(rollPlan({ ability: 'con', modifier: 0, proficient: false, formula: '1d20', breakdown: 'no modifier' }, 'Death Saving Throw (DC 10)'));
       return;
     }
-    const plan = planCheck(exp.character, check.skill, check.stat, rulesModeOf(exp), check.roll);
-    const roll = rulesModeOf(exp) === 'full5e' ? check.roll ?? 'normal' : 'normal';
-    setActiveRoll(rollPlan(plan, `${check.skill} check (DC ${check.dc}), ${plan.breakdown}${roll !== 'normal' ? `, ${roll}` : ''}`, roll));
+    const plan = planFor(exp.character, check, rulesModeOf(exp));
+    if (!plan) {
+      applyEngineResult(resolveRoll(exp.character, exp.gameWorldState, check, rulesModeOf(exp)));
+      return;
+    }
+    setActiveRoll(rollPlan({ ability: 'wis', modifier: plan.modifier, proficient: false, formula: plan.formula, breakdown: plan.breakdown }, `${plan.label}, ${plan.breakdown}${plan.roll !== 'normal' ? `, ${plan.roll}` : ''}`, plan.roll));
+  };
+
+  /** Puts what the engine decided on the sheet, then sends the facts to the narrator. */
+  const applyEngineResult = (r: RollResult, dice?: DiceRollResult) => {
+    const exp = latestExpRef.current;
+    const mode = rulesModeOf(exp);
+    const downed = mode === 'full5e' && r.downed;
+    onUpdateExperience({
+      ...exp,
+      character: downed ? { ...r.character, deathSaves: { successes: 0, failures: 0 } } : r.character,
+      gameWorldState: r.world
+    });
+    // Let the state land before the narrator hears about it.
+    setTimeout(() => handleSendMessage(resultMessage(r), dice, true), 0);
   };
 
   // Stat Roll Trigger. While a check is pending every roll button rolls that check (S7).
@@ -519,8 +546,8 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
 
     let rollPrompt = '';
     if (currentCheck) {
-      const outcome = checkOutcome(result.total, currentCheck.dc, naturalOf(result));
-      rollPrompt = `🎲 [CHECK RESULT: ${currentCheck.skill}] Rolled ${result.total} (${result.formula}): **${outcome.text}**\nReason: ${currentCheck.reason}\n\nNarrate the outcome and its immediate consequences.`;
+      applyEngineResult(resolveRoll(exp.character, exp.gameWorldState, currentCheck, rulesModeOf(exp), naturalOf(result), result.total), result);
+      return;
     } else {
       // A free roll says what it was for: the player's last action (playtest D25).
       const lastAction = [...exp.logs].reverse().find((l) => l.sender === 'player' && !l.text.startsWith('🎲') && !l.text.startsWith(REFEREE_PREFIX))?.text;
@@ -628,6 +655,7 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
             onPerformCheckRoll={handlePerformCheckRoll}
             characterStats={experience.character.stats}
             checkModifierLabel={pendingPlan ? `${pendingPlan.formula.replace(/^\S*d20(kh1|kl1)?/, '') || '+0'}: ${pendingPlan.breakdown}${experience.pendingCheck?.roll && mode === 'full5e' ? `, ${experience.pendingCheck.roll}` : ''}` : undefined}
+            checkButtonLabel={pendingLabel}
             lockedReason={lockedReason}
             renderAfterMessage={renderAfterMessage}
             dividers={dividers}
@@ -656,6 +684,7 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
             recentStoryContext={experience.logs.slice(-3).map(l => `${l.sender}: ${l.text}`).join('\n')}
             selectedModel={selectedModel}
             rulesMode={mode}
+            world={experience.gameWorldState}
           />
           <details className="mt-4 rounded-lg border border-white/10 bg-[#0A0A0F] p-3">
             <summary className="cursor-pointer text-xs font-semibold text-amber-400">

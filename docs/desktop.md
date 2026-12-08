@@ -1,8 +1,25 @@
 # ZeroRoll PC app (Tauri)
 
 The PC app is the same web app in a native window (`src-tauri/`, Tauri 2) plus a local
-model run by [Ollama](https://ollama.com), so quick replies (the router's basic tier) are
-free, private and work offline. Story turns keep using the player's chosen provider.
+model, so quick replies (and every turn, if the player picks the local model) are free,
+private and work offline. Two engines:
+
+- **Built-in (llama.cpp)**: the portable zip ships a pinned llama-server in `llama/` beside
+  `ZeroRoll.exe` (llama.cpp b13075, CUDA 12.4; built by `.github/workflows/desktop-portable.yml`).
+  Nothing is downloaded from GitHub at runtime. The player downloads a GGUF from Hugging Face
+  in Settings > Local model; it goes to the app data folder's `models/`. The server starts on
+  the first chat with `-ngl 99 -c <context> --flash-attn on -ctk q8_0 -ctv q8_0 --jinja
+  --reasoning off --parallel 1` and stops when the app exits (`src-tauri/src/llama.rs`).
+  `--reasoning off` matters: without it Gemma 4 spends every token thinking and replies empty.
+  Model ids for this engine look like `gguf:<file>`.
+- **Ollama**, installed by the player, for any other model (below).
+
+Tested 2026-12-08 on an RTX 3060 (12 GB): Gemma 4 12B QAT Q4_0, 49/49 layers on the GPU,
+16k context in about 7.7 GB, about 42 tokens a second, JSON-schema replies and prompt
+caching working.
+
+To move to a newer llama.cpp: change the tag and sizes in the portable workflow and
+`LLAMA_TAG` in `llama.rs`, then test on a real GPU first.
 
 ## Build and run
 

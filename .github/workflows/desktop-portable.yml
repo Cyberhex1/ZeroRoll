@@ -1,0 +1,80 @@
+name: PC app portable zip
+
+# Builds the Windows portable zip: ZeroRoll.exe plus the pinned llama.cpp build in llama/.
+# Nothing is downloaded from GitHub when the player runs the app; that runtime download is
+# what broke on 2026-11-04. The pin was tested on an RTX 3060 on 2026-12-08 (b13075, CUDA 12.4).
+# To move to a newer llama.cpp, change LLAMA_TAG and the two sizes, rebuild, and test on a
+# real GPU before shipping.
+on:
+  pull_request:
+    paths: ['src-tauri/**', 'src/desktop/**', '.github/workflows/desktop-portable.yml']
+  push:
+    branches: [main]
+    paths: ['src-tauri/**', 'src/desktop/**', '.github/workflows/desktop-portable.yml']
+  workflow_dispatch:
+
+env:
+  LLAMA_TAG: b13075
+  LLAMA_ZIP: llama-b13075-bin-win-cuda-12.4-x64.zip
+  LLAMA_BYTES: '376896992'
+  CUDART_ZIP: cudart-llama-bin-win-cuda-12.4-x64.zip
+  CUDART_BYTES: '391443627'
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Build ZeroRoll.exe
+        run: npx tauri build --no-bundle
+      - name: Download the pinned llama.cpp build
+        shell: pwsh
+        run: |
+          $base = "https://github.com/ggml-org/llama.cpp/releases/download/$env:LLAMA_TAG"
+          New-Item -ItemType Directory -Force -Path dl | Out-Null
+          foreach ($pair in @(@($env:LLAMA_ZIP, $env:LLAMA_BYTES), @($env:CUDART_ZIP, $env:CUDART_BYTES))) {
+            $name = $pair[0]; $want = [int64]$pair[1]
+            Invoke-WebRequest -Uri "$base/$name" -OutFile "dl/$name"
+            $got = (Get-Item "dl/$name").Length
+            if ($got -ne $want) { throw "$name is $got bytes, expected $want" }
+            $hash = (Get-FileHash "dl/$name" -Algorithm SHA256).Hash
+            Write-Output "$name  $got bytes  sha256 $hash"
+          }
+      - name: Assemble the portable folder
+        shell: pwsh
+        run: |
+          $out = "out/ZeroRoll"
+          New-Item -ItemType Directory -Force -Path "$out/llama" | Out-Null
+          Copy-Item src-tauri/target/release/zeroroll.exe "$out/ZeroRoll.exe"
+          Expand-Archive "dl/$env:LLAMA_ZIP" -DestinationPath "$out/llama" -Force
+          Expand-Archive "dl/$env:CUDART_ZIP" -DestinationPath "$out/llama" -Force
+          if (-not (Test-Path "$out/llama/llama-server.exe")) {
+            Get-ChildItem -Recurse "$out/llama" | Select-Object -First 40 | Format-Table FullName
+            throw "llama-server.exe is not at the top of llama/"
+          }
+          # Keep only what the server needs: the server, its DLLs and the license.
+          Get-ChildItem "$out/llama" -File | Where-Object { $_.Extension -eq '.exe' -and $_.Name -ne 'llama-server.exe' } | Remove-Item
+          @"
+          ZeroRoll PC app (portable)
+
+          Run ZeroRoll.exe. Settings > Local model checks this PC and downloads a model from
+          Hugging Face into the app's data folder. The llama folder is llama.cpp $env:LLAMA_TAG
+          (MIT license, https://github.com/ggml-org/llama.cpp) built for NVIDIA GPUs with CUDA 12.4.
+          Keep it next to ZeroRoll.exe.
+          "@ | Set-Content "$out/README.txt"
+          & "$out/llama/llama-server.exe" --version 2>&1 | Select-Object -First 5
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZeroRoll-portable-win64
+          path: out/ZeroRoll
+          retention-days: 14

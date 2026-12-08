@@ -19,8 +19,8 @@ export interface ProviderCallConfig {
   apiKey: string;
   model: string;
   baseUrl?: string;
-  /** PC app only: send this call to the local model in Ollama (through the Rust side). */
-  local?: { context: number; promptFormat?: 'mistral' | 'gemma' };
+  /** PC app only: send this call to the local model (llama-server or Ollama, through the Rust side). */
+  local?: import('../desktop/localModel').LocalCall;
 }
 
 export interface ProviderRequest {
@@ -803,23 +803,40 @@ async function callLocalOllama(
   responseJson: boolean,
   maxTokens: number,
   timeoutMs: number,
-  sampler?: import('./samplers').Sampler
+  sampler?: import('./samplers').Sampler,
+  schema?: Record<string, unknown>
 ): Promise<TransportReply> {
   const { invoke } = await import('@tauri-apps/api/core');
   let reply: { text: string; truncated: boolean };
   try {
-    reply = await invoke('ollama_chat', {
-      req: { model, system: systemPrompt, messages: chat, temperature, max_tokens: maxTokens, num_ctx: local.context, json: responseJson, timeout_ms: timeoutMs, prompt_format: local.promptFormat, ...(sampler ? { sampler } : {}) }
-    });
+    reply = local.engine === 'llama' && local.file
+      ? await invoke('llama_chat', {
+          req: { file: local.file, context: local.context, system: systemPrompt, messages: chat, temperature, max_tokens: maxTokens, json: responseJson, timeout_ms: timeoutMs, ...(schema ? { schema } : {}), ...(sampler ? { sampler } : {}) }
+        })
+      : await invoke('ollama_chat', {
+          req: { model, system: systemPrompt, messages: chat, temperature, max_tokens: maxTokens, num_ctx: local.context, json: responseJson, timeout_ms: timeoutMs, prompt_format: local.promptFormat, ...(sampler ? { sampler } : {}) }
+        });
   } catch (err) {
     const msg = String(err instanceof Error ? err.message : err);
-    if (/not running/i.test(msg)) throw new AIError('network', msg, { provider: 'custom' });
+    if (/not running|missing from the app folder|not downloaded/i.test(msg)) throw new AIError('network', msg, { provider: 'custom' });
     if (/^timeout/i.test(msg)) throw new AIError('timeout', msg, { provider: 'custom' });
     if (/not found|pull/i.test(msg)) throw new AIError('model_not_found', msg, { provider: 'custom' });
     throw new AIError('network', msg, { provider: 'custom' });
   }
-  if (!reply.text.trim()) throw new AIError('bad_output', `${model} returned an empty reply.`, { provider: 'custom' });
-  return reply;
+  const text = stripTemplateTokens(reply.text);
+  if (text !== reply.text) console.warn(`[local] ${model} leaked chat-template tokens; they were removed.`);
+  if (!text.trim()) throw new AIError('bad_output', `${model} returned an empty reply.`, { provider: 'custom' });
+  return { ...reply, text };
+}
+
+/**
+ * Item 8, the leftover-token check: chat-template markers that should never reach the player.
+ * With llama-server's --jinja each model uses its own GGUF template, so these are rare; a
+ * wrong template shows up here first.
+ */
+const TEMPLATE_TOKENS = /<\|im_(start|end)\|>|<\/?(start_of_turn|end_of_turn|eos|bos|s)>|<turn\|>|\[\/?INST\]|<\|(eot_id|start_header_id|end_header_id|begin_of_text|end_of_text)\|>/g;
+export function stripTemplateTokens(text: string): string {
+  return text.replace(TEMPLATE_TOKENS, '').replace(/^\s*(model|assistant)\s*\n/, '');
 }
 
 /* -------------------------------------------------------------------------- */
@@ -849,7 +866,7 @@ export async function callProvider(cfg: ProviderCallConfig, req: ProviderRequest
     let reply: TransportReply;
     const local = cfg.local ?? localCallFor(provider, model, cfg.baseUrl);
     if (local) {
-      reply = await callLocalOllama(model, local, system, messages, temperature, json, maxTokens, requestBudget(deadlineAt, provider, LOCAL_REQUEST_TIMEOUT_MS), req.sampler);
+      reply = await callLocalOllama(model, local, system, messages, temperature, json, maxTokens, requestBudget(deadlineAt, provider, LOCAL_REQUEST_TIMEOUT_MS), req.sampler, json ? req.schema : undefined);
     } else if (provider === 'anthropic') {
       const baseUrl = cfg.baseUrl || AI_PROVIDERS.anthropic?.defaultBaseUrl || 'https://api.anthropic.com/v1';
       reply = await callAnthropicApi(apiKey, baseUrl, model, system, messages, temperature, json, maxTokens, requestBudget(deadlineAt, provider), signal);

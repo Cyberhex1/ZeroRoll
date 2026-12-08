@@ -165,9 +165,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </div>
                   {pcApp && (
                     <div className="py-1 space-y-1">
-                      <div className="p-2 text-[10px] uppercase tracking-[0.2em] text-slate-500 font-bold">On this PC (Ollama)</div>
+                      <div className="p-2 text-[10px] uppercase tracking-[0.2em] text-slate-500 font-bold">On this PC</div>
                       {localModels === null && <p className="px-2 text-[11px] text-slate-500">Checking Ollama...</p>}
-                      {localModels?.length === 0 && <p className="px-2 text-[11px] text-slate-400">No local models yet. Open Ollama, or download one in Settings &gt; Local model.</p>}
+                      {localModels?.length === 0 && <p className="px-2 text-[11px] text-slate-400">No local models yet. Download one in Settings &gt; Local model.</p>}
                       {localModels?.map((tag) => {
                         const active = activeProvider === 'custom' && activeProviderModel.toLowerCase() === tag.toLowerCase();
                         return (

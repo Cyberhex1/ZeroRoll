@@ -115,12 +115,30 @@ export function setKeys(m: MemoryState, id: string, keys: string[] | undefined):
 }
 
 /** Starts a new scene at message index `start`, unless the current one already has that title. */
+const PLACE_NOISE = new Set(['the', 'a', 'an', 'of', 'in', 'at', 'near', 'by', 'to', 'and', 'inside', 'interior', 'outside', 'exit', 'entrance', 'night', 'day', 'dawn', 'dusk', 'morning', 'evening', 'afternoon', 'midnight', 'noon']);
+const placeWords = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}']+/u).filter((w) => w && !PLACE_NOISE.has(w)));
+
+/**
+ * The same place told another way: "The ruined observatory, night", "Iron District, Quarter of
+ * Cinder" / "Quarter of Cinder, Iron District", or a part of it ("The Old Mill (Cellar)").
+ * Small models rename the location almost every reply; only a real move starts a scene.
+ */
+export function samePlace(a: string, b: string): boolean {
+  const x = placeWords(a);
+  const y = placeWords(b);
+  if (!x.size || !y.size) return a.trim().toLowerCase() === b.trim().toLowerCase();
+  const [small, big] = x.size <= y.size ? [x, y] : [y, x];
+  return [...small].every((w) => big.has(w));
+}
+
 export function startScene(m: MemoryState, start: number, title: string, previousTitle?: string): MemoryState {
   const t = clean(title).slice(0, 80);
   if (!t) return m;
   let scenes = m.scenes ?? [];
   const last = scenes[scenes.length - 1];
-  if (last && (last.title.toLowerCase() === t.toLowerCase() || last.start >= start)) return m;
+  const chapter = /^chapter \d+:/i.test(t);
+  if (last && (last.title.toLowerCase() === t.toLowerCase() || last.start >= start || (!chapter && samePlace(last.title.replace(/^chapter \d+:\s*/i, ''), t)))) return m;
+  if (!last && !chapter && previousTitle && samePlace(previousTitle, t)) return m;
   // The story's first scene is the place it began.
   if (!scenes.length && start > 0 && previousTitle?.trim()) scenes = [{ start: 0, title: clean(previousTitle).slice(0, 80) }];
   return { ...m, scenes: [...scenes, { start, title: t }] };

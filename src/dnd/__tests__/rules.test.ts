@@ -20,6 +20,8 @@ describe('rules', () => {
     expect(planCheck(hero(), 'Perception', undefined, 'narrative', 'advantage').formula).toBe('1d20+1');
     expect(abilityForCheck('Resist the poison')).toBe('con');
     expect(abilityForCheck('Anything', 'Charisma')).toBe('cha');
+    // A named skill keeps its own ability, whatever the model paired it with.
+    expect(abilityForCheck('Perception', 'dex')).toBe('wis');
   });
 
   it('rolls advantage as the better d20 and gives one outcome string', () => {

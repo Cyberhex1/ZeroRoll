@@ -155,6 +155,12 @@ describe('rests and reported changes', () => {
     expect(rest(tired, world(['Goblin']), 'long').fact).toBe('No long rest while foes are in the scene.');
   });
 
+  it('does not add a foe again when the model copies the state block name', () => {
+    const w = world(['Kobold x2']);
+    const r = addFoes(w.foes!, ['Kobold 1 (7/7 HP)', 'Kobold 2 (7/7 HP)', 'Human Scout (14/14 HP)'], 3);
+    expect(r.foes.map((f) => f.name)).toEqual(['Kobold 1', 'Kobold 2', 'Human Scout']);
+  });
+
   it('Sleep and Hold Person stop a foe acting until damage or a save ends them', () => {
     const caster = { ...wizard, spells: [...wizard.spells, 'Sleep', 'Hold Person'] };
     const sleep = resolveSpell(caster, world(['Goblin']), { skill: 'Sleep', dc: 10, reason: '', kind: 'spell', spell: 'Sleep', target: 'Goblin' }, 'full5e', seq(d(20, 2)));
@@ -195,6 +201,15 @@ describe('rests and reported changes', () => {
     expect(r.delta?.hpDelta).toBe(0);
     expect(r.delta?.rest).toBeUndefined();
     expect(r.refused).toEqual(['potion already drunk by the engine this turn', 'rest already taken by the engine this turn']);
+  });
+
+  it('in a fight the engine settled, only the dice remove foes', () => {
+    const w = world(['Goblin x2']);
+    const r = applyReported(fighter, w, { foesGone: ['Goblin 1'] }, 'full5e', seq(), { fight: true });
+    expect(r.world.foes).toHaveLength(2);
+    expect(r.refused).toEqual(['Goblin 1 removed mid-fight (the dice decide who falls)']);
+    // Outside a settled fight (they flee after a parley), they may go.
+    expect(applyReported(fighter, w, { foesGone: ['Goblin 1'] }, 'full5e', seq()).world.foes).toHaveLength(1);
   });
 
   it('keeps foes, who is present, flags and time', () => {

@@ -59,8 +59,13 @@ Rules:
 - cast: the hero casts a spell from their list. A spell they don't have is still "cast"; the game handles it.
 - check: something risky that isn't a fight, such as sneaking, climbing, lying, picking a lock or searching.
 - use_item: drinking, eating, reading or using an item from the inventory.
-- clear is false only when you can't tell what the hero does (for example "hmm", "what?", or two actions that contradict each other). A short or casual message is still clear.
+- Several actions in one message are still clear: read the FIRST one that needs dice (an attack, a spell aimed at someone, a potion, a risky move); the story tells the rest. Shield is a reaction, so "Shield, then Fire Bolt" is the Fire Bolt.
+- If the target is not named, pick the foe the player describes (the wounded one, the nearest one); if nothing tells them apart, use the first foe listed.
+- clear is false only when you can't tell what the hero does at all (for example "hmm" or "what?"). A short or casual message is still clear. A question is at most 12 words.
 Examples:
+"I drink my potion, then shove the goblin back" -> {"action":"use_item","item":"Healing Potion","clear":true}
+"I cast Shield and then Fire Bolt the kobold" -> {"action":"cast","spell":"Fire Bolt","target":"Kobold 1","clear":true}
+"I slash the wounded one's legs, then hit the other" -> {"action":"attack","target":"Goblin 2","clear":true} (Goblin 2 was the wounded foe)
 "I slash at the nearest goblin" -> {"action":"attack","target":"Goblin 1","clear":true}
 "fire bolt the cultist" -> {"action":"cast","spell":"Fire Bolt","target":"Cultist","clear":true}
 "I drink a healing potion" -> {"action":"use_item","item":"Potion of Healing","clear":true}
@@ -71,7 +76,7 @@ Examples:
 
 /** The user message for the intent call: the scene in a few lines, then the player's words. */
 export function intentPrompt(c: CharacterSheet, world: Partial<GameWorldState> | undefined, text: string, lastGm?: string): string {
-  const foes = (world?.foes ?? []).map((f) => f.name);
+  const foes = (world?.foes ?? []).map((f) => `${f.name}${f.hp < f.maxHp ? ' (wounded)' : ''}${f.condition ? ` (${f.condition.name})` : ''}`);
   const people = (world?.npcsPresent ?? []).map((n) => n.name);
   const weapons = (c.inventory ?? []).filter((i) => i.type === 'weapon' || weaponFor(i.name)).map((i) => i.name);
   const items = (c.inventory ?? []).filter((i) => !weapons.includes(i.name)).map((i) => i.name);
@@ -217,6 +222,7 @@ export function engineStep(intent: Intent, c: CharacterSheet, world0: GameWorldS
   if ((world.foes ?? []).length && !FIGHT_FREE.includes(intent.action) && hero.hp > 0) {
     const turn = foesAct(hero, world, mode, rand);
     hero = turn.character;
+    world = turn.world;
     facts.push(...turn.facts);
   }
   return { kind: 'narrate', character: hero, world, facts };

@@ -93,7 +93,8 @@ localStorage.setItem('zeroroll_local_llm', JSON.stringify({ enabled: true, allTu
 
 const { executeActionTurn, readIntent } = await import('../src/lib/geminiService');
 const { buildDndContext, dndTurns, experienceMemory, memoryFromTurn } = await import('../src/dnd/memory');
-const { applyDelta, rulesModeOf } = await import('../src/dnd/applyTurn');
+const { applyDelta, applyWorld, rulesModeOf } = await import('../src/dnd/applyTurn');
+const { cleanNarration } = await import('../src/dnd/cleanNarration');
 const { addFoes } = await import('../src/engine/combat');
 const { applyReported, syncSlots } = await import('../src/engine/state');
 const { planFor, resolveRoll, resultMessage } = await import('../src/engine/turn');
@@ -189,7 +190,7 @@ const HP_NUMBERS = /\b\d+\s*(hp|hit points)\b/i;
 const TEMPLATE = /<\|im_(start|end)\|>|<\/?(start_of_turn|end_of_turn)>|\[\/?INST\]|<\|eot_id\|>/;
 
 /** One narrator call plus the engine's check of what it reported, as the play screen does it. */
-async function narrate(exp: Exp, text: string, engineFacts: string[], checkResolved: boolean, t: TurnLog): Promise<Exp> {
+async function narrate(exp: Exp, text: string, engineFacts: string[], checkResolved: boolean, t: TurnLog, engineActed: { potion?: boolean; rest?: boolean } = {}): Promise<Exp> {
   const logs = [...exp.logs, { id: `p_${uid()}`, sender: 'player' as const, text, timestamp: now() }];
   const temp: Exp = { ...exp, logs, pendingCheck: checkResolved ? null : exp.pendingCheck };
   callKind = 'narration';
@@ -200,7 +201,11 @@ async function narrate(exp: Exp, text: string, engineFacts: string[], checkResol
     rulesMode: rulesModeOf(temp), storyOutline: temp.storyOutline
   });
   const mode = rulesModeOf(temp);
-  const eng = applyReported(temp.character, temp.gameWorldState, data.stateDelta, mode);
+  const eng = applyReported(temp.character, temp.gameWorldState, data.stateDelta, mode, Math.random, engineActed);
+  // As the play screen: repeats and stray script are cleaned in code before the player sees them.
+  const raw = data.text;
+  data.text = cleanNarration(raw, [...exp.logs].reverse().find((l) => l.sender === 'dm')?.text);
+  if (data.text !== raw) t.lines.push(`Cleanup removed: ${JSON.stringify(raw.length - data.text.length)} characters (repeat or stray script)`);
   const sheet = applyDelta(eng.character, eng.delta, mode);
   const character = syncSlots({ ...sheet.character }, mode);
   t.lines.push(`**GM** (${((Date.now() - started) / 1000).toFixed(1)} s${data.modelUsed ? `, ${data.modelUsed}` : ''}): ${data.text.replace(/\n+/g, ' ')}`);
@@ -219,15 +224,17 @@ async function narrate(exp: Exp, text: string, engineFacts: string[], checkResol
   const dmMsg = { id: `d_${uid()}`, sender: 'dm' as const, text: data.text, timestamp: now() };
   const turnNumber = logs.filter((l) => l.sender === 'player').length;
   let memory = memoryFromTurn(experienceMemory(temp), turnNumber, data.stateDelta, null);
+  // Location, chapter and ending go through applyWorld, as on the play screen.
+  const worldNow = applyWorld({ ...temp, gameWorldState: eng.world }, eng.delta, [], turnNumber).gameWorldState;
   const oldLoc = temp.gameWorldState.currentLocation ?? '';
-  const newLoc = eng.world.currentLocation ?? '';
+  const newLoc = worldNow.currentLocation ?? '';
   if (newLoc && newLoc !== oldLoc) {
     memory = startScene(memory, dndTurns([...logs, dmMsg]).length - 1, newLoc, oldLoc);
     t.lines.push(`Scene change: ${oldLoc} -> ${newLoc}`);
   }
   const downed = mode === 'full5e' && character.hp <= 0;
   return {
-    ...temp, character, gameWorldState: eng.world, memory,
+    ...temp, character, gameWorldState: worldNow, memory,
     logs: [...logs, dmMsg, ...[...eng.notes, ...sheet.notes].map((n) => ({ id: `s_${uid()}`, sender: 'system' as const, text: `🎲 ${n}`, timestamp: now() }))],
     pendingCheck: downed ? null : repeat ? null : data.requiredCheck ?? null
   };
@@ -255,7 +262,8 @@ async function roll(exp: Exp, t: TurnLog): Promise<Exp> {
   // The hero's own attack is the first fact; foes' attacks follow.
   const hit = check.kind === 'attack' && /: HIT\./.test(r.facts[0] ?? '');
   const miss = check.kind === 'attack' && /: MISS\./.test(r.facts[0] ?? '');
-  if (hit) t.checks.push(['Hit not narrated as a miss', !/\b(miss(es|ed)?|whiffs?|glances? off harmlessly)\b/.test(narration)]);
+  // Only the hero's own blow counts: "its own missed strikes" about a foe is fine.
+  if (hit) t.checks.push(['Hit not narrated as a miss', !/\byou miss|\byour [a-z ]{0,25}\b(miss(es|ed)?|whiffs?|goes wide|glances? off harmlessly)\b/.test(narration)]);
   if (miss) t.checks.push(['Miss not narrated as a hit', !/\b(cuts? (into|through)|slices? (into|through)|draws blood|falls dead|slain)\b/.test(narration)]);
   if (r.facts.some((f) => /\bFAIL(S|ED|URE)?\b/.test(f)) && check.kind !== 'attack') t.checks.push(['Failed check not narrated as success', !/\b(unnoticed|undetected|succeed|success)\b/.test(narration)]);
   if (out.character.hp !== before) t.lines.push(`HP moved after the result reply: ${before} -> ${out.character.hp}`);
@@ -272,6 +280,7 @@ async function playTurn(exp: Exp, n: number): Promise<{ exp: Exp; log: TurnLog }
   const text = await playerLine(exp, nudges[(n - 1) % nudges.length]);
   const t: TurnLog = { n, player: text, lines: [], checks: [] };
   let facts: string[] = [];
+  let acted: { potion?: boolean; rest?: boolean } = {};
   let cur = exp;
   if (needsIntent(text, exp.character, exp.gameWorldState)) {
     callKind = 'intent';
@@ -293,13 +302,14 @@ async function playTurn(exp: Exp, n: number): Promise<{ exp: Exp; log: TurnLog }
         return { exp: await roll({ ...exp, logs, character: step.character, gameWorldState: step.world, pendingCheck: step.check }, t), log: t };
       }
       facts = step.facts;
+      acted = { potion: intent.action === 'use_item', rest: intent.action === 'rest' };
       if (facts.length) t.lines.push(`Engine facts: ${facts.join(' ')}`);
       cur = { ...exp, character: step.character, gameWorldState: step.world };
     }
   } else {
     t.lines.push('Intent: skipped (plain talk)');
   }
-  let out = await narrate(cur, text, facts, false, t);
+  let out = await narrate(cur, text, facts, false, t, acted);
   // A check the narrator asked for is rolled right away, as the player would.
   if (out.pendingCheck && out.pendingCheck.kind !== 'death_save' && out.character.hp > 0) out = await roll(out, t);
   return { exp: out, log: t };

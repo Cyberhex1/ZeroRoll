@@ -791,6 +791,26 @@ async function callAnthropicApi(
 /* -------------------------------------------------------------------------- */
 
 /**
+ * A Gemini (OpenAPI-subset) response schema as standard JSON Schema for llama-server's
+ * json_schema: types in lower case ("OBJECT" -> "object"), `nullable` as a null type, and
+ * Gemini-only keys dropped. llama-server refuses upper-case types with a 500.
+ */
+export function toJsonSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(toJsonSchema);
+  if (!schema || typeof schema !== 'object') return schema;
+  const out: Record<string, unknown> = {};
+  const src = schema as Record<string, unknown>;
+  for (const [k, v] of Object.entries(src)) {
+    if (k === 'nullable' || k === 'propertyOrdering') continue;
+    if (k === 'type' && typeof v === 'string') out.type = v.toLowerCase();
+    else if (k === 'properties' && v && typeof v === 'object') out.properties = Object.fromEntries(Object.entries(v).map(([pk, pv]) => [pk, toJsonSchema(pv)]));
+    else out[k] = toJsonSchema(v);
+  }
+  if (src.nullable === true && typeof out.type === 'string') out.type = [out.type, 'null'];
+  return out;
+}
+
+/**
  * Calls the local model through the Rust side, which forwards to Ollama on localhost.
  * Going through Rust avoids Ollama's CORS rules for the app's webview origin.
  */
@@ -808,10 +828,19 @@ async function callLocalOllama(
 ): Promise<TransportReply> {
   const { invoke } = await import('@tauri-apps/api/core');
   let reply: { text: string; truncated: boolean };
+  const llamaChat = (s?: Record<string, unknown>) =>
+    invoke<{ text: string; truncated: boolean }>('llama_chat', {
+      req: { file: local.file, context: local.context, system: systemPrompt, messages: chat, temperature, max_tokens: maxTokens, json: responseJson, timeout_ms: timeoutMs, ...(s ? { schema: toJsonSchema(s) } : {}), ...(sampler ? { sampler } : {}) }
+    });
   try {
     reply = local.engine === 'llama' && local.file
-      ? await invoke('llama_chat', {
-          req: { file: local.file, context: local.context, system: systemPrompt, messages: chat, temperature, max_tokens: maxTokens, json: responseJson, timeout_ms: timeoutMs, ...(schema ? { schema } : {}), ...(sampler ? { sampler } : {}) }
+      ? await llamaChat(schema).catch((err) => {
+          // A schema the server can't turn into a grammar: plain JSON mode still works.
+          if (schema && /json schema|grammar/i.test(String(err instanceof Error ? err.message : err))) {
+            console.warn('[local] llama-server refused the response schema; retrying with plain JSON mode.', err);
+            return llamaChat(undefined);
+          }
+          throw err;
         })
       : await invoke('ollama_chat', {
           req: { model, system: systemPrompt, messages: chat, temperature, max_tokens: maxTokens, num_ctx: local.context, json: responseJson, timeout_ms: timeoutMs, prompt_format: local.promptFormat, ...(sampler ? { sampler } : {}) }
@@ -821,6 +850,9 @@ async function callLocalOllama(
     if (/not running|missing from the app folder|not downloaded/i.test(msg)) throw new AIError('network', msg, { provider: 'custom' });
     if (/^timeout/i.test(msg)) throw new AIError('timeout', msg, { provider: 'custom' });
     if (/not found|pull/i.test(msg)) throw new AIError('model_not_found', msg, { provider: 'custom' });
+    // The server answered with an error: not a connection problem ("Check your connection" misleads).
+    if (/llama-server error \((4\d\d)\)/i.test(msg)) throw new AIError('bad_request', msg, { provider: 'custom' });
+    if (/llama-server error \(5\d\d\)/i.test(msg)) throw new AIError('bad_output', msg, { provider: 'custom' });
     throw new AIError('network', msg, { provider: 'custom' });
   }
   const text = stripTemplateTokens(reply.text);

@@ -64,6 +64,8 @@ async function llama(req: Record<string, any>): Promise<{ text: string; truncate
   const started = Date.now();
   const stat: CallStat = { kind: callKind, ms: 0, ok: false };
   calls.push(stat);
+  // The Gemini dry run would accept what llama-server refuses: refuse it here the same way.
+  if (GEMINI && req.schema && /"type":"[A-Z]+"/.test(JSON.stringify(req.schema))) throw new Error('llama-server error (500): JSON schema error at #: unrecognized type OBJECT');
   const res = await fetch(CHAT_URL, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(GEMINI ? { authorization: `Bearer ${process.env.GEMINI_API_KEY}` } : {}) },

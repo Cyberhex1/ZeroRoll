@@ -11,13 +11,18 @@ Code lives in `src/engine/`. All of it is pure and takes an injected `rand` for 
    meant. If that call fails, the turn is narrated as before.
 2. **Engine step** (`engineStep`):
    - attack or spell: the roll card opens at once, with no narration call yet;
+   - flee during a fight: an Athletics or Acrobatics roll (DC 12, 14 against three or more foes).
+     Success ends the fight; failure gives the foes their turn. A narrator check whose reason is an
+     escape also ends the fight on a success;
    - unreadable message, unknown spell, or no clear target: a one-line question, no narration call;
    - potion or rest: resolved in code;
    - anything but talking or looking during a fight: every foe takes its turn (`foesAct`).
 3. **Roll** (`turn.ts`): `planFor` builds the roll, `resolveRoll` applies it, and `resultMessage`
    sends plain facts ("Attack roll 17 vs AC 13: HIT. 8 slashing damage.") to the narrator.
 4. **Narration** gets the facts as `ENGINE RESULTS` or `RESULT` lines and must tell them as story,
-   with no numbers.
+   with no numbers. Once the foes have had their turn (or after a rolled result in a fight), an
+   attack or spell check the narrator asks for is dropped (`narratorCheck`): the player chooses
+   their own next attack, and the foes never get two turns for one player action.
 5. **Reported state** (`state.ts`, `applyReported`): the narrator's STATE_UPDATE block may only
    report things (foes arriving or leaving, people present, flags, time, items, rests). The engine
    checks each one: no HP changes during fights, capped damage outside them, potions heal by their

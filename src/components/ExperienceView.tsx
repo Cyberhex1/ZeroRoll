@@ -25,7 +25,7 @@ import { applyDelta, applyWorld, gateAlerts, nextAlert, rulesModeOf } from '../d
 import { leadAlert } from '../dnd/turnParser';
 import { PortraitsOffError } from '../lib/portraits';
 import { RULES_MODES, deathSave, naturalOf, rollPlan } from '../dnd/rules';
-import { RollResult, planFor, resolveRoll, resultMessage } from '../engine/turn';
+import { RollResult, narratorCheck, planFor, resolveRoll, resultMessage } from '../engine/turn';
 import { EngineActed, RESULT_TURN, applyReported, syncSlots } from '../engine/state';
 import { engineStep, needsIntent } from '../engine/intent';
 import { cleanNarration } from '../dnd/cleanNarration';
@@ -354,7 +354,8 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
       // The same check asked again right after it was rolled is a loop, not a new check (playtest D7).
       const justRolled = checkResolved ? currentExp.pendingCheck : null;
       const repeat = !!(justRolled && data.requiredCheck && justRolled.skill.toLowerCase() === data.requiredCheck.skill.toLowerCase());
-      const newCheck: PendingCheck | null = repeat ? null : data.requiredCheck || null;
+      // In a fight, the player picks their own attacks: the narrator can't hand the foes a second turn.
+      const newCheck: PendingCheck | null = repeat ? null : narratorCheck(data.requiredCheck, !!engineActed.fight && !!tempExp.gameWorldState.foes?.length);
 
       // The player may have left this campaign while the reply was on its way (S4).
       const finalExp = latestExpRef.current;

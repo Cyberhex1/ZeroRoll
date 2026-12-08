@@ -5,7 +5,7 @@
  * new state, and says what happened as plain fact lines the narrator must follow, e.g.
  * "Attack roll 17 vs AC 13: HIT. 8 slashing damage. Goblin at 0 HP: dies."
  */
-import type { CharacterSheet, Foe, GameWorldState, PendingCheck } from '../types';
+import type { CharacterSheet, Foe, GameWorldState, InventoryItem, PendingCheck } from '../types';
 import { Ability, RulesMode, abilityMod, fmtMod, proficiencyBonus } from '../dnd/rules';
 import { uid } from '../lib/ids';
 import { Rand, d20, roll, withMod } from './dice';
@@ -43,6 +43,9 @@ export function foeAttackMode(c: CharacterSheet, mode: RulesMode): RollMode {
 /* --------------------------------- weapons -------------------------------- */
 
 /** The weapon the hero fights with: the one named, else the equipped weapon, else any weapon carried, else bare hands. */
+const pickEquipped = (inv: InventoryItem[]) =>
+  inv.find((i) => i.isEquipped && weaponFor(i.name)) ?? inv.find((i) => i.type === 'weapon' && weaponFor(i.name)) ?? inv.find((i) => weaponFor(i.name));
+
 export function heroWeapon(c: CharacterSheet, named?: string): Weapon {
   const inv = c.inventory ?? [];
   if (named) {
@@ -51,9 +54,14 @@ export function heroWeapon(c: CharacterSheet, named?: string): Weapon {
     const carried = inv.find((i) => i.name.toLowerCase().includes(n) || n.includes(i.name.toLowerCase()));
     const w = carried && weaponFor(carried.name);
     if (w) return { ...w, name: carried.name };
-    // A weapon the hero does not carry is never used; the equipped one is.
+    // A weapon the hero does not carry is never used; the equipped one is. Anything else
+    // picked up and swung ("Luggage (Improvised)", "a chair") is an improvised weapon.
+    const object = named.replace(/\(?improvised\)?/gi, '').replace(/^(a|an|the|my|her|his|their)\s+/i, '').replace(/\s+/g, ' ').trim();
+    if (!weaponFor(named) && object && (carried || /improvis/i.test(named) || !pickEquipped(inv))) {
+      return { name: carried?.name ?? object, dice: '1d4', type: 'bludgeoning', improvised: true };
+    }
   }
-  const pick = inv.find((i) => i.isEquipped && weaponFor(i.name)) ?? inv.find((i) => i.type === 'weapon' && weaponFor(i.name)) ?? inv.find((i) => weaponFor(i.name));
+  const pick = pickEquipped(inv);
   if (pick) return { ...weaponFor(pick.name)!, name: pick.name };
   const anyWeapon = inv.find((i) => i.type === 'weapon');
   return anyWeapon ? { name: anyWeapon.name, dice: '1d6', type: 'slashing' } : UNARMED;
@@ -78,7 +86,7 @@ export function planWeaponAttack(c: CharacterSheet, mode: RulesMode, weaponName?
   const weapon = heroWeapon(c, weaponName);
   const ability = weaponAbility(c, weapon);
   const base = abilityMod(c.stats?.[ability] ?? 10);
-  const prof = mode === 'full5e' ? proficiencyBonus(c.level || 1) : 0;
+  const prof = mode === 'full5e' && !weapon.improvised ? proficiencyBonus(c.level || 1) : 0;
   const modifier = base + prof;
   const r = heroAttackMode(c, mode, asked);
   const dice = r === 'normal' ? '1d20' : `2d20${r === 'advantage' ? 'kh1' : 'kl1'}`;

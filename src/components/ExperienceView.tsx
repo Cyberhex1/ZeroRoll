@@ -32,6 +32,7 @@ import { resolveSkin, skinVars } from '../story/skins';
 import { turnRecallScores } from '../memory/recallService';
 import { REFEREE_PREFIX, buildDndContext, dndTurns, experienceMemory, maybeSummarizeExperience, memoryFromTurn } from '../dnd/memory';
 import { mergeMemories } from '../memory/summarizer';
+import { startScene } from '../memory/memoryStore';
 import MemoryPanel from '../memory/ui/MemoryPanel';
 import { useDialog } from './ui/useDialog';
 import { turnDirection } from '../forge/turnContext';
@@ -395,6 +396,12 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
 
       let memory = memoryFromTurn(experienceMemory(finalExp), turnNumber, data.stateDelta, null);
       for (const a of alerts) memory = memoryFromTurn(memory, turnNumber, null, a);
+      // A new place or chapter starts a scene; the memory worker summarizes each one (item 5).
+      const oldLoc = finalExp.gameWorldState?.currentLocation ?? '';
+      const newLoc = world.gameWorldState?.currentLocation ?? '';
+      if ((newLoc && newLoc !== oldLoc) || moved) {
+        memory = startScene(memory, dndTurns([...finalExp.logs, dmMsg]).length - 1, moved ? `Chapter ${movedTo}: ${newLoc || 'a new chapter'}` : newLoc, oldLoc);
+      }
       const afterTurn: Experience = {
         ...finalExp,
         character: updatedChar,

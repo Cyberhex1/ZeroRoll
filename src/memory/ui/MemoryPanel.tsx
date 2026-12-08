@@ -68,7 +68,7 @@ export default function MemoryPanel({ memory, meter, turn, onChange, onMerge, to
           <ul className="space-y-1">
             {memory.pending.map((p) => (
               <li key={p.id} className="flex items-start gap-2 rounded border px-2 py-1" style={box}>
-                <span className="flex-1">{p.text}</span>
+                <span className="flex-1">{p.text}{p.keys?.length ? <span className="block text-[10px]" style={{ color: t.muted }}>Recalled when {p.keys.join(' or ')} comes up</span> : null}</span>
                 <button type="button" className={iconBtn} aria-label={`Remember: ${p.text}`} onClick={() => onChange(acceptPending(memory, p.id))}><Check className="w-3.5 h-3.5" /></button>
                 <button type="button" className={iconBtn} aria-label={`Dismiss: ${p.text}`} onClick={() => onChange(dismissPending(memory, p.id))}><X className="w-3.5 h-3.5" /></button>
               </li>
@@ -100,6 +100,7 @@ export default function MemoryPanel({ memory, meter, turn, onChange, onMerge, to
                 <button type="button" className="flex-1 text-left" onClick={() => setEditing({ id: e.id, text: e.text })} aria-label={`Edit: ${e.text}`}>
                   {e.text}
                   <span className="ml-2 text-[10px] uppercase tracking-wide" style={{ color: t.muted }}>{SOURCE_LABEL[e.source]}</span>
+                  {e.keys?.length && !e.pinned ? <span className="block text-[10px]" style={{ color: t.muted }}>Recalled when {e.keys.join(' or ')} comes up</span> : null}
                 </button>
               )}
               <button type="button" className={iconBtn} aria-pressed={e.pinned} aria-label={e.pinned ? `Unpin: ${e.text}` : `Pin: ${e.text}`} onClick={() => onChange(togglePin(memory, e.id))} style={e.pinned ? { color: t.accent } : undefined}>

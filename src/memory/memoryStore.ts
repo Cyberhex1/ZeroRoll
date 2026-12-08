@@ -11,7 +11,24 @@ export interface MemoryEntry {
   source: 'manual' | 'auto' | 'beat' | 'state';
   /** Turn number when the entry was made. */
   createdTurn: number;
+  /**
+   * Lorebook keywords (local-model plan, item 5). An entry with keys is sent only on turns
+   * where one of them appears in the recent log, and then it is never trimmed. Entries
+   * without keys are ranked by relevance as before.
+   */
+  keys?: string[];
 }
+
+/** A scene: it starts where the location or chapter changed, at a message index of the story log. */
+export interface Scene {
+  start: number;
+  title: string;
+  /** Two or three sentences, written by the memory worker once the scene leaves the recent window. */
+  summary?: string;
+}
+
+/** A fact the summarizer proposes, with lorebook keys when it is about a named person, place or thing. */
+export type ProposedFact = string | { text: string; keys?: string[] };
 
 export interface MemoryState {
   entries: MemoryEntry[];
@@ -27,6 +44,8 @@ export interface MemoryState {
    * threads and promises, and what has been revealed. Sent with every turn. Older saves have none.
    */
   sheet?: string;
+  /** Scenes in order. Older saves have none. */
+  scenes?: Scene[];
 }
 
 export const MERGE_THRESHOLD = 60;
@@ -61,18 +80,71 @@ export function togglePin(m: MemoryState, id: string): MemoryState {
   return { ...m, entries: m.entries.map((e) => (e.id === id ? { ...e, pinned: !e.pinned } : e)) };
 }
 
-export function propose(m: MemoryState, facts: string[], turn: number): MemoryState {
+/** Lorebook keys: short names, no duplicates, at most 4. */
+export function cleanKeys(keys: unknown): string[] | undefined {
+  if (!Array.isArray(keys)) return undefined;
+  const out = keys
+    .filter((k): k is string => typeof k === 'string')
+    .map((k) => k.replace(/\s+/g, ' ').trim().slice(0, 40))
+    .filter((k) => k.length >= 3);
+  const unique = out.filter((k, i) => out.findIndex((o) => o.toLowerCase() === k.toLowerCase()) === i).slice(0, 4);
+  return unique.length ? unique : undefined;
+}
+
+export function propose(m: MemoryState, facts: ProposedFact[], turn: number): MemoryState {
   const fresh = facts
-    .map(clean)
-    .filter((f) => f && !m.entries.some((e) => same(e.text, f)) && !m.pending.some((p) => same(p.text, f)));
-  const unique = fresh.filter((f, i) => fresh.findIndex((g) => same(g, f)) === i);
-  return { ...m, pending: [...m.pending, ...unique.map((text) => ({ id: newId(), text, pinned: false, source: 'auto' as const, createdTurn: turn }))] };
+    .map((f) => (typeof f === 'string' ? { text: clean(f) } : { text: clean(f.text ?? ''), keys: cleanKeys(f.keys) }))
+    .filter((f) => f.text && !m.entries.some((e) => same(e.text, f.text)) && !m.pending.some((p) => same(p.text, f.text)));
+  const unique = fresh.filter((f, i) => fresh.findIndex((g) => same(g.text, f.text)) === i);
+  return {
+    ...m,
+    pending: [...m.pending, ...unique.map((f) => ({ id: newId(), text: f.text, pinned: false, source: 'auto' as const, createdTurn: turn, ...(f.keys ? { keys: f.keys } : {}) }))]
+  };
 }
 
 export function acceptPending(m: MemoryState, id: string): MemoryState {
   const p = m.pending.find((e) => e.id === id);
   if (!p) return m;
-  return { ...addEntry({ ...m, pending: m.pending.filter((e) => e.id !== id) }, p.text, p.createdTurn, 'auto') };
+  const next = addEntry({ ...m, pending: m.pending.filter((e) => e.id !== id) }, p.text, p.createdTurn, 'auto');
+  return p.keys ? setKeys(next, next.entries[next.entries.length - 1]?.id ?? '', p.keys) : next;
+}
+
+export function setKeys(m: MemoryState, id: string, keys: string[] | undefined): MemoryState {
+  const k = cleanKeys(keys);
+  return { ...m, entries: m.entries.map((e) => (e.id === id ? { ...e, keys: k } : e)) };
+}
+
+/** Starts a new scene at message index `start`, unless the current one already has that title. */
+export function startScene(m: MemoryState, start: number, title: string, previousTitle?: string): MemoryState {
+  const t = clean(title).slice(0, 80);
+  if (!t) return m;
+  let scenes = m.scenes ?? [];
+  const last = scenes[scenes.length - 1];
+  if (last && (last.title.toLowerCase() === t.toLowerCase() || last.start >= start)) return m;
+  // The story's first scene is the place it began.
+  if (!scenes.length && start > 0 && previousTitle?.trim()) scenes = [{ start: 0, title: clean(previousTitle).slice(0, 80) }];
+  return { ...m, scenes: [...scenes, { start, title: t }] };
+}
+
+/** Scenes that touch messages [from, to), with the index each one starts at inside that range. */
+export function scenesIn(m: MemoryState, from: number, to: number): Array<Scene & { index: number; continuing: boolean }> {
+  const scenes = m.scenes ?? [];
+  return scenes
+    .map((sc, index) => ({ ...sc, index, end: scenes[index + 1]?.start ?? Infinity }))
+    .filter((sc) => sc.start < to && sc.end > from)
+    .map(({ end: _end, ...sc }) => ({ ...sc, continuing: sc.start < from }));
+}
+
+/** Stores the worker's scene summaries; a scene that spanned two runs gets both parts. */
+export function setSceneSummaries(m: MemoryState, written: Array<{ index: number; summary: string }>): MemoryState {
+  if (!written.length || !m.scenes) return m;
+  const scenes = m.scenes.map((sc, i) => {
+    const w = written.find((x) => x.index === i);
+    if (!w?.summary.trim()) return sc;
+    const text = w.summary.replace(/\s+/g, ' ').trim().slice(0, 600);
+    return { ...sc, summary: sc.summary ? `${sc.summary} ${text}`.slice(-900) : text };
+  });
+  return { ...m, scenes };
 }
 
 export function dismissPending(m: MemoryState, id: string): MemoryState {

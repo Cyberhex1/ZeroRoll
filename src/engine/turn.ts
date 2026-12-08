@@ -6,7 +6,7 @@
 import type { CharacterSheet, GameWorldState, PendingCheck } from '../types';
 import { Ability, ABILITIES, RulesMode, abilityForCheck, checkOutcome, planCheck } from '../dnd/rules';
 import { Rand } from './dice';
-import { Resolution, planSave, planSpellAttack, planWeaponAttack, resolveSpell, resolveWeaponAttack, spellNeedsRoll } from './combat';
+import { Resolution, foesAct, planSave, planSpellAttack, planWeaponAttack, resolveSpell, resolveWeaponAttack, spellNeedsRoll } from './combat';
 
 export interface RollPlan {
   formula: string;
@@ -72,9 +72,40 @@ export function resolveRoll(c: CharacterSheet, world: GameWorldState, check: Pen
     }
     default: {
       const o = checkOutcome(total ?? 0, check.dc, natural);
-      return { title: `${check.skill} check`, character: c, world, downed: false, facts: [`${check.skill} check ${o.text.replace('FAILURE', 'FAIL')}.${check.reason ? ` (${check.reason})` : ''}`] };
+      const facts = [`${check.skill} check ${o.text.replace('FAILURE', 'FAIL')}.${check.reason ? ` (${check.reason})` : ''}`];
+      const foes = world.foes ?? [];
+      if (foes.length && isEscape(check)) {
+        if (o.success) {
+          facts.push(`${c.name || 'The hero'} gets away. The fight is over: ${foes.map((f) => f.name).join(', ')} ${foes.length > 1 ? 'are' : 'is'} left behind.`);
+          return { title: `${check.skill} check`, character: c, world: { ...world, foes: [] }, downed: false, facts };
+        }
+        // A failed escape from the hero's own flee costs the turn: the foes act. (A narrator's
+        // escape check after another action already had its foe turn.)
+        if (check.escape) {
+          const back = foesAct(c, world, mode, rand);
+          return { title: `${check.skill} check`, character: back.character, world: back.world, downed: c.hp > 0 && back.character.hp <= 0, facts: [...facts, ...back.facts] };
+        }
+      }
+      return { title: `${check.skill} check`, character: c, world, downed: false, facts };
     }
   }
+}
+
+const ESCAPE_WORDS = /\b(escape|escapes|escaping|flee|flees|fleeing|get away|getaway|outrun|break away|slip away|run away|lose (them|the|your|her|his)|shake (them|off))\b/i;
+
+/** A check to get away from the fight: the engine's own flee check, or one the narrator gave that reason. */
+export const isEscape = (check: PendingCheck) => !!check.escape || ESCAPE_WORDS.test(check.reason ?? '');
+
+/**
+ * Whether a check the narrator asked for stands. Attacks and spells in a fight come from the
+ * player's own words (the intent read opens the roll card): a narrator that asks for one after
+ * the foes already had their turn, or after a rolled result, would make the player's next
+ * move for them and hand the foes a second turn. Those are dropped; checks and saves stand.
+ */
+export function narratorCheck(check: PendingCheck | null | undefined, foesHadTurn: boolean): PendingCheck | null {
+  if (!check) return null;
+  if (foesHadTurn && (check.kind === 'attack' || check.kind === 'spell')) return null;
+  return check;
 }
 
 /** The message the narrator gets after a roll: the facts, and the rule that the story must match them. */

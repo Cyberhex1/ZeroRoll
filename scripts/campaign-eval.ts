@@ -8,7 +8,8 @@
  * as a player pressing Roll would get.
  *
  * On the PC, with llama-server already running the model (the app's flags):
- *   npx vite-node scripts/campaign-eval.ts [campaigns=3] [turns=10]
+ *   npx vite-node scripts/campaign-eval.ts [campaigns=3] [turns=10]   (4 adds the Short Drama one)
+ *   EVAL_PICK=4   plays only campaign 4 (Short Drama); EVAL_PICK=1,3 plays those two
  *   ZR_CHAT_URL   default http://127.0.0.1:8080/v1/chat/completions
  *   ZR_MODEL_FILE default gemma-4-12b-it-qat-q4_0.gguf
  *   EVAL_OUT      default campaign-eval.md
@@ -99,6 +100,7 @@ const { planFor, resolveRoll, resultMessage } = await import('../src/engine/turn
 const { engineStep, needsIntent } = await import('../src/engine/intent');
 const { startScene } = await import('../src/memory/memoryStore');
 const { stripTemplateTokens } = await import('../src/ai/transport');
+const { OVERUSED_NAMES } = await import('../src/content/names');
 
 type Exp = import('../src/types').Experience;
 type Check = import('../src/types').PendingCheck;
@@ -111,7 +113,7 @@ const now = () => new Date().toISOString();
 const d20 = () => Math.floor(Math.random() * 20) + 1;
 
 const base = { level: 3, gender: 'she/her', statusEffects: [], gold: 15, xp: 900, initiativeBonus: 2 };
-const SETUPS: Array<{ title: string; category: string; quest: string; location: string; intro: string; foes: string[]; hero: Char; chapters: string[] }> = [
+const SETUPS: Array<{ title: string; category: string; quest: string; location: string; intro: string; foes: string[]; hero: Char; chapters: string[]; nudges?: string[] }> = [
   {
     title: 'The Old Mill', category: 'dnd', quest: 'Find the missing miller', location: 'The Old Mill',
     intro: 'Rain hammers the shutters of the old mill. Inside, flour dust hangs in the lantern light, the millstone is still, and fresh goblin tracks lead to a trapdoor in the floor. Somewhere below, something giggles.',
@@ -132,6 +134,25 @@ const SETUPS: Array<{ title: string; category: string; quest: string; location: 
     foes: [],
     hero: { ...base, id: 'h3', name: 'Tamsin', roleClass: 'Rogue', raceOrigin: 'Half-elf', hp: 21, maxHp: 21, armorClass: 14, stats: { str: 10, dex: 16, con: 12, int: 12, wis: 10, cha: 14 }, inventory: [{ id: 'd', name: 'Dagger', type: 'weapon', quantity: 2, isEquipped: true }, { id: 't', name: "Thieves' Tools", type: 'misc', quantity: 1 }, { id: 'p', name: 'Healing Potion', type: 'potion', quantity: 1 }], spells: [], backgroundNotes: 'A guild courier framed for carrying forged seals.' } as Char,
     chapters: ['Find the forger', 'Expose the buyer', 'Clear your name']
+  },
+  {
+    title: 'Front Desk Heiress', category: 'tiktok_drama', quest: 'Keep the family secret until the gala, then take back the hotel', location: 'The Grand Mirage lobby',
+    intro: 'The Grand Mirage lobby glitters for tonight\'s investor gala. Behind the front desk, Sienna straightens her staff lanyard as the events manager, Corinne, snaps her fingers at her. "You. Carry Mr. Ashford\'s bags, and don\'t you dare speak to the guests." Across the lobby, a silver-haired man in a grey suit watches Sienna a little too long.',
+    foes: [],
+    hero: { ...base, id: 'h4', name: 'Sienna Hartley', roleClass: 'Hotel Front Desk Clerk', raceOrigin: 'Old-money family', level: 1, hp: 10, maxHp: 10, armorClass: 12, stats: { str: 10, dex: 14, con: 12, int: 15, wis: 14, cha: 16 }, inventory: [{ id: 'tk1', name: "Grandmother's Signet Ring (kept out of sight)", type: 'relic', quantity: 1 }, { id: 'tk2', name: 'Grand Mirage Staff ID Lanyard', type: 'misc', quantity: 1, isEquipped: true }, { id: 'tk3', name: 'Phone with a Private Bank App', type: 'misc', quantity: 1 }], spells: [], backgroundNotes: "Working the front desk under her mother's maiden name, keeping a family secret nobody at work suspects." } as Char,
+    chapters: ['Survive the gala shift', 'Find out who is selling the hotel', 'Reveal who you are'],
+    nudges: [
+      'do your job but watch the people around you',
+      'answer Corinne back, or quietly refuse an unfair order',
+      'talk to the silver-haired man in the grey suit',
+      'try to overhear or read something you should not (a skill check)',
+      'handle a guest who humiliates you in public',
+      'use your phone or a contact to check a secret',
+      'confront the person who wronged you, carefully',
+      'hint at who you really are without saying it',
+      'make a bold move at the gala',
+      'deliver your comeback'
+    ]
   }
 ];
 
@@ -189,6 +210,9 @@ async function narrate(exp: Exp, text: string, engineFacts: string[], checkResol
   t.checks.push(['Narration not empty', !!data.text.trim()]);
   t.checks.push(['No chat-template tokens', !TEMPLATE.test(data.text)]);
   t.checks.push(['No HP numbers in the story', !HP_NUMBERS.test(data.text)]);
+  // Stock AI names (src/content/names.ts) the setup did not already use.
+  const stock = OVERUSED_NAMES.filter((n) => new RegExp(`\\b${n}\\b`).test(data.text) && !exp.logs[0]?.text.includes(n) && !exp.character.name.includes(n));
+  t.checks.push([`No stock AI names${stock.length ? ` (used ${stock.join(', ')})` : ''}`, !stock.length]);
   t.checks.push(['Local model answered (no fallback)', !!data.modelUsed && /gguf|gemma/i.test(data.modelUsed)]);
   const justRolled = checkResolved ? exp.pendingCheck : null;
   const repeat = !!(justRolled && data.requiredCheck && justRolled.skill.toLowerCase() === data.requiredCheck.skill.toLowerCase());
@@ -244,7 +268,8 @@ async function playTurn(exp: Exp, n: number): Promise<{ exp: Exp; log: TurnLog }
     const t: TurnLog = { n, player: `(presses Roll: ${exp.pendingCheck.skill}${exp.pendingCheck.target ? ` on ${exp.pendingCheck.target}` : ''})`, lines: [], checks: [] };
     return { exp: await roll(exp, t), log: t };
   }
-  const text = await playerLine(exp, NUDGES[(n - 1) % NUDGES.length]);
+  const nudges = SETUPS.find((x) => x.title === exp.title)?.nudges ?? NUDGES;
+  const text = await playerLine(exp, nudges[(n - 1) % nudges.length]);
   const t: TurnLog = { n, player: text, lines: [], checks: [] };
   let facts: string[] = [];
   let cur = exp;
@@ -283,7 +308,9 @@ async function playTurn(exp: Exp, n: number): Promise<{ exp: Exp; log: TurnLog }
 const md: string[] = [`# Campaign eval (${GEMINI ? 'Gemini dry run' : FILE}, ${now().slice(0, 16)}Z)`, ''];
 let pass = 0;
 let total = 0;
-for (const s of SETUPS.slice(0, numCampaigns)) {
+// EVAL_PICK=4 (or 2,4) plays only those campaigns, by number.
+const picked = process.env.EVAL_PICK ? process.env.EVAL_PICK.split(',').map((x) => SETUPS[Number(x) - 1]).filter(Boolean) : SETUPS.slice(0, numCampaigns);
+for (const s of picked) {
   let exp: Exp = {
     id: `e_${uid()}`, userId: 'eval', title: s.title, category: s.category, description: '', model: `gguf:${FILE}`, createdAt: now(), updatedAt: now(),
     character: s.hero,

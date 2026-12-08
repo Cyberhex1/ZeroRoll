@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, Cpu, Download, ExternalLink, RefreshCw, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Band, ModelPick, OllamaStatus, SystemInfo, bandFor, getLocalModelSettings, isInstalled, pickForTag, picksFor, saveLocalModelSettings } from './localModel';
+import { Band, LlamaInfo, ModelPick, OllamaStatus, SystemInfo, bandFor, contextForPick, getLocalModelSettings, ggufId, ggufUrl, isInstalled, pickForTag, picksFor, saveLocalModelSettings } from './localModel';
 import { isMatureContentEnabled, setMatureContentEnabled } from '../lib/contentRating';
 import { complete } from '../ai/router';
 
@@ -18,6 +18,7 @@ export default function LocalModelPanel() {
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [band, setBand] = useState<Band | null>(null);
   const [ollama, setOllama] = useState<OllamaStatus | null>(null);
+  const [llama, setLlama] = useState<LlamaInfo | null>(null);
   const [mature, setMature] = useState(isMatureContentEnabled());
   const [settings, setSettings] = useState(getLocalModelSettings());
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -58,6 +59,7 @@ export default function LocalModelPanel() {
       const i = await invoke<SystemInfo>('system_check');
       setInfo(i);
       setBand(bandFor(i));
+      setLlama(await invoke<LlamaInfo>('llama_info').catch(() => null));
       let s = await invoke<OllamaStatus>('ollama_status');
       if (!s.running) {
         // Installed but not running: start it. Not installed: show the download link.
@@ -75,6 +77,20 @@ export default function LocalModelPanel() {
       }
       update({ model: pick.ollama, modelName: pick.name, context: pick.context, enabled: true });
       setNote({ kind: 'ok', text: `${pick.name} is ready. Quick replies (the basic tier) now use it. Press Test it to check.` });
+    });
+
+  /** Built-in engine: download the GGUF (resumable) and run it with the bundled llama-server. */
+  const downloadGguf = (pick: ModelPick) =>
+    run('pull', async () => {
+      const g = pick.gguf!;
+      if (!llama?.models.some(([f]) => f === g.file)) {
+        activePull.current = `gguf:${g.file}`;
+        await invoke('gguf_download', { id: activePull.current, url: ggufUrl(g), file: g.file, bytes: g.bytes });
+        setLlama(await invoke<LlamaInfo>('llama_info'));
+      }
+      const context = contextForPick(pick, info);
+      update({ model: ggufId(g.file), modelName: pick.name, context, enabled: true });
+      setNote({ kind: 'ok', text: `${pick.name} is ready, with a ${Math.round(context / 1024)}k context. The first reply takes a few seconds while it loads onto the GPU. Press Test it to check.` });
     });
 
   /** Use a model that is already in Ollama, even when it is not this PC's recommendation. */
@@ -102,7 +118,7 @@ export default function LocalModelPanel() {
         <Cpu className="w-3 h-3" /> Local model (PC app)
       </h3>
       <p className="text-[11px] text-slate-400">
-        Run a model on this PC with Ollama. It is free, private and works offline. It answers quick replies, and every turn too if you tick &ldquo;Use for every turn&rdquo;.
+        Run a model on this PC. It is free, private and works offline. It answers quick replies, and every turn too if you tick &ldquo;Use for every turn&rdquo;.
       </p>
 
       {!info ? (
@@ -116,6 +132,39 @@ export default function LocalModelPanel() {
             {' · '}
             {info.ram_gb} GB RAM · {info.backend.toUpperCase()}
           </div>
+
+          {llama?.available && band && picksFor(band, mature).some((p) => p.gguf) && (
+            <div className="space-y-1">
+              <div className="text-emerald-300">Built-in engine ready (llama.cpp {llama.tag}). No other app needed.</div>
+              {picksFor(band, mature).filter((p) => p.gguf).map((p) => {
+                const have = llama.models.some(([f]) => f === p.gguf!.file);
+                const inUse = settings.model === ggufId(p.gguf!.file);
+                return (
+                  <div key={p.gguf!.file} className="bg-black/30 rounded px-2 py-1.5 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        {p.name}{' '}
+                        <span className="text-slate-500">
+                          · {have ? 'downloaded' : `${p.sizeGb} GB download`} · {Math.round(contextForPick(p, info) / 1024)}k context{p.verified ? '' : ' · not yet tested by us'}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!!busy || (inUse && have)}
+                        onClick={() => downloadGguf(p)}
+                        className={`${btn} ${inUse && have ? 'border border-emerald-500/40 text-emerald-300' : 'bg-amber-500 text-slate-950'}`}
+                      >
+                        {inUse && have ? <Check className="w-3 h-3" /> : <Download className="w-3 h-3" />}
+                        {inUse && have ? 'In use' : have ? 'Use this' : 'Download'}
+                      </button>
+                    </div>
+                    {p.why && <p className="text-[10px] text-slate-400">{p.why}</p>}
+                  </div>
+                );
+              })}
+              <div className="text-slate-500 pt-1">Other models run through Ollama:</div>
+            </div>
+          )}
 
           {!ollama?.running ? (
             <div className="space-y-1">
@@ -147,7 +196,7 @@ export default function LocalModelPanel() {
                 Mature content (also offer an uncensored model)
               </label>
               {band &&
-                picksFor(band, mature).map((p) => {
+                picksFor(band, mature).filter((p) => !(llama?.available && p.gguf)).map((p) => {
                   const installed = isInstalled(p.ollama, ollama.models);
                   const inUse = settings.model === p.ollama;
                   return (
@@ -213,7 +262,7 @@ export default function LocalModelPanel() {
                 : progress.status || 'Starting the download...'}
           </span>
           {activePull.current && progress.stage === 'downloading' && (
-            <button type="button" onClick={() => invoke('cancel_pull', { id: activePull.current })} className={`${btn} border border-white/10 text-slate-300`}>
+            <button type="button" onClick={() => invoke(activePull.current?.startsWith('gguf:') ? 'cancel_download' : 'cancel_pull', { id: activePull.current })} className={`${btn} border border-white/10 text-slate-300`}>
               <X className="w-3 h-3" />
               Pause
             </button>

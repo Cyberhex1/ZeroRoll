@@ -42,3 +42,15 @@ describe('local model transport (Ollama via Rust)', () => {
     expect(await kindOf()).toBe('model_not_found');
   });
 });
+
+describe('toJsonSchema', () => {
+  it('turns the Gemini story schemas into JSON Schema llama-server accepts', async () => {
+    const { toJsonSchema } = await import('../transport');
+    const { STORY_SCHEMA } = await import('../../setup/schemas');
+    const json = JSON.stringify(toJsonSchema(STORY_SCHEMA));
+    expect(json).not.toMatch(/"type":"[A-Z]+"/);
+    expect(json).toMatch(/"type":"object"/);
+    expect(toJsonSchema({ type: 'STRING', nullable: true, propertyOrdering: ['a'] })).toEqual({ type: ['string', 'null'] });
+    expect(toJsonSchema({ type: 'ARRAY', items: { type: 'INTEGER', minimum: 1 } })).toEqual({ type: 'array', items: { type: 'integer', minimum: 1 } });
+  });
+});

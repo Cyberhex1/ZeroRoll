@@ -29,8 +29,8 @@ export interface RouteStep {
   tier: Tier;
   /** Where the model choice came from. */
   source: 'override' | 'player' | 'models.json' | 'local';
-  /** Set for the PC app's local model in Ollama, which is not a configured provider. */
-  local?: { context: number; promptFormat?: 'mistral' | 'gemma' };
+  /** Set for the PC app's local model (llama-server or Ollama), which is not a configured provider. */
+  local?: import('../desktop/localModel').LocalCall;
 }
 
 export interface RouterAttempt extends RouteStep {
@@ -162,7 +162,7 @@ export function planRoute(tier: Tier): RouteStep[] {
   // In the PC app, the local model in Ollama is the basic tier (it is free and works offline).
   const local = localBasicTier();
   const localStep = (): RouteStep | null =>
-    local ? { provider: 'custom', model: local.model, tier: 'basic', source: 'local', local: { context: local.context, promptFormat: local.promptFormat } } : null;
+    local ? { provider: 'custom', model: local.model, tier: 'basic', source: 'local', local: { context: local.context, promptFormat: local.promptFormat, engine: local.engine, file: local.file } } : null;
   // "Use for every turn": the local model answers first at any tier; the player's provider is the fallback.
   if (local?.allTurns) push(localStep()!);
   for (const provider of providers) {

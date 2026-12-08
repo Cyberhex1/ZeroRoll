@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptPending, addEntry, emptyMemory, propose, scenesIn, setKeys, setSceneSummaries, startScene } from '../memoryStore';
+import { acceptPending, addEntry, emptyMemory, propose, samePlace, scenesIn, setKeys, setSceneSummaries, startScene } from '../memoryStore';
 import { loreHit, recentScenesBlock } from '../lorebook';
 import { buildPrompt } from '../promptBuilder';
 import { parseSummary, summarize } from '../summarizer';
@@ -71,5 +71,18 @@ describe('scenes', () => {
 
   it('still reads old-style replies', () => {
     expect(parseSummary('{"summary":"x happened","facts":["A fact here"]}')).toEqual({ summary: 'x happened', facts: ['A fact here'] });
+  });
+
+  it('does not start a scene when the place is only reworded', () => {
+    expect(samePlace('The ruined observatory', 'The ruined observatory, night')).toBe(true);
+    expect(samePlace('The Iron District, Quarter of Cinder', 'The Quarter of Cinder, Iron District')).toBe(true);
+    expect(samePlace('The Old Mill', 'The Old Mill (Cellar)')).toBe(true);
+    expect(samePlace('The Iron District', 'The Coal Depot, Quarter of Cinder')).toBe(false);
+    let m = startScene(emptyMemory(), 3, 'The ruined observatory, night', 'The ruined observatory');
+    expect(m.scenes ?? []).toEqual([]);
+    m = startScene(m, 4, 'The Iron District', 'The night market of Varn');
+    m = startScene(m, 6, 'The Quarter of Cinder, Iron District');
+    m = startScene(m, 8, 'Chapter 2: The Iron District');
+    expect(m.scenes!.map((sc) => sc.title)).toEqual(['The night market of Varn', 'The Iron District', 'Chapter 2: The Iron District']);
   });
 });

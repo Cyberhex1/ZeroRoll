@@ -26,7 +26,7 @@ import { leadAlert } from '../dnd/turnParser';
 import { PortraitsOffError } from '../lib/portraits';
 import { RULES_MODES, deathSave, naturalOf, rollPlan } from '../dnd/rules';
 import { RollResult, planFor, resolveRoll, resultMessage } from '../engine/turn';
-import { applyReported, syncSlots } from '../engine/state';
+import { EngineActed, RESULT_TURN, applyReported, syncSlots } from '../engine/state';
 import { engineStep, needsIntent } from '../engine/intent';
 import { cleanNarration } from '../dnd/cleanNarration';
 import { resolveSkin, skinVars } from '../story/skins';
@@ -286,7 +286,7 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
       // Rolled results, referee questions and turns with a check waiting skip this.
       let turnExp = tempExp;
       let engineFacts: string[] = [];
-      let engineActed: { potion?: boolean; rest?: boolean } = {};
+      let engineActed: EngineActed = checkResolved ? RESULT_TURN : {};
       if (!checkResolved && !tempExp.pendingCheck && tempExp.character.hp > 0 && !tempExp.concluded && needsIntent(text, tempExp.character, tempExp.gameWorldState)) {
         const lastGm = [...currentExp.logs].reverse().find((l) => l.sender === 'dm')?.text;
         const intent = await readIntent(tempExp.character, tempExp.gameWorldState, text, lastGm);
@@ -308,7 +308,7 @@ export const ExperienceView: React.FC<ExperienceViewProps> = ({
             return;
           }
           engineFacts = step.facts;
-          engineActed = { potion: intent.action === 'use_item', rest: intent.action === 'rest' };
+          engineActed = { potion: intent.action === 'use_item', rest: intent.action === 'rest', fight: !!tempExp.gameWorldState.foes?.length && !['talk', 'look'].includes(intent.action) };
           const downed = mode === 'full5e' && step.character.hp <= 0 && tempExp.character.hp > 0;
           const character = downed ? { ...step.character, deathSaves: { successes: 0, failures: 0 } } : step.character;
           const notes: LogMessage[] = step.facts.map((f) => ({ id: `msg_${uid()}`, sender: 'system', text: `🎲 ${f}`, timestamp: at }));

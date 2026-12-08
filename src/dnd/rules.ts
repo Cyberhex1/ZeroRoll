@@ -57,10 +57,11 @@ const ABILITY_WORDS: Array<[RegExp, Ability]> = [
 
 /** The ability a check uses: the stated one if valid, else the skill's, else Wisdom. */
 export function abilityForCheck(skill: string, stated?: string): Ability {
-  const s = (stated ?? '').toLowerCase().trim().slice(0, 3) as Ability;
-  if (ABILITIES.includes(s)) return s;
+  // A named skill uses its own ability: small models pair them wrongly ("Perception", DEX).
   const k = skill.toLowerCase();
   for (const [name, ab] of Object.entries(SKILLS)) if (k.includes(name)) return ab;
+  const s = (stated ?? '').toLowerCase().trim().slice(0, 3) as Ability;
+  if (ABILITIES.includes(s)) return s;
   for (const [re, ab] of ABILITY_WORDS) if (re.test(k)) return ab;
   return 'wis';
 }

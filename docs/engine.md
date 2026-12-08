@@ -57,3 +57,9 @@ What each turn gets, besides the state block:
 The memory worker writes the scene summaries and the keys in the same call that already wrote
 the summary, so none of this adds an AI call. Real check:
 `NODE_USE_ENV_PROXY=1 npx vite-node scripts/memory-eval.ts` (one call).
+
+## Budget, cache order and samplers (items 6, 7, 9)
+
+- **Budget caps** (`SECTION_CAPS` in `src/memory/promptBuilder.ts`): story so far plus DM sheet 25% of the prompt budget, recent scenes 8%, other memories 15%. The state block, pinned facts and woken lore are never cut. The recent log gets the rest.
+- **Cache order**: the player message is memory, then summary, then the log, then the parts that change every turn (state block, director note, engine results, roll). The stable start can be reused by Gemini's implicit cache and by llama.cpp's prompt cache.
+- **Samplers** (`src/ai/samplers.ts`): per-family presets for local models (Gemma 4, Mag-Mell, other Mistral Nemo tunes) and a Narration style setting (Steady, Balanced, Wild). Cloud models only get a temperature.

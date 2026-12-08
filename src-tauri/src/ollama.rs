@@ -194,6 +194,9 @@ pub struct ChatRequest {
     /// Set for models whose GGUF has no chat template Ollama understands (some hf.co
     /// pulls): "mistral" or "gemma". The prompt is then built here and sent raw.
     prompt_format: Option<String>,
+    /// Per-model sampler preset from the app (src/ai/samplers.ts): top_p, top_k, min_p,
+    /// repeat_penalty. Only these keys are copied into Ollama's options.
+    sampler: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -285,6 +288,13 @@ pub async fn ollama_chat(req: ChatRequest) -> Result<ChatReply, String> {
         "repeat_penalty": 1.12,
         "repeat_last_n": 256,
     });
+    if let Some(Value::Object(s)) = &req.sampler {
+        for key in ["top_p", "top_k", "min_p", "repeat_penalty"] {
+            if let Some(v) = s.get(key).filter(|v| v.is_number()) {
+                options[key] = v.clone();
+            }
+        }
+    }
     let raw = req.prompt_format.as_deref().and_then(|f| build_prompt(f, req.system.as_deref(), &req.messages));
     let (url, mut body) = if let Some((prompt, stop)) = raw {
         options["stop"] = json!(stop);

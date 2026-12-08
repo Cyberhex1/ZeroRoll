@@ -171,8 +171,8 @@ export function gainXp(c: CharacterSheet & { xp?: number }, amount: number): { c
 /** One line for the prompt, so the model knows which rules are in force. */
 export function rulesLine(mode: RulesMode): string {
   return mode === 'full5e'
-    ? 'RULES: Full 5e. Call checks with the skill and DC; the app adds proficiency and handles advantage. Award XP with XP_GAINED in STATE_UPDATE. At 0 HP the hero makes death saves; do not kill or revive them yourself.'
-    : 'RULES: Narrative dice. Checks are a d20 plus the ability modifier against a DC. Track only HP and conditions; do not mention XP, levels, proficiency or armour class.';
+    ? 'RULES: Full 5e. Call checks with the skill and DC; the app adds proficiency, handles advantage, rolls attacks, damage and saves, and spends spell slots. Award XP with XP_GAINED in STATE_UPDATE. At 0 HP the hero makes death saves; do not kill or revive them yourself.'
+    : 'RULES: Narrative dice. Checks are a d20 plus the ability modifier against a DC; the app rolls attacks and damage. Track only HP and conditions; do not mention XP, levels, proficiency or armour class.';
 }
 
 /** Roles that cast spells or wield real supernatural power. Checked before NON_CASTER. */

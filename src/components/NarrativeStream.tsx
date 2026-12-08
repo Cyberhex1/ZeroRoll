@@ -35,6 +35,8 @@ interface NarrativeStreamProps {
   characterStats?: StatBlock;
   /** "+5 (DEX +3, proficiency +2)" for the pending check, from the rules module. */
   checkModifierLabel?: string;
+  /** Attacks, saves and spells: the whole button text from the engine's plan. */
+  checkButtonLabel?: string;
   /** When set, the story has ended (or the hero died): input is locked and this explains why. */
   lockedReason?: string;
   /** Shown under lockedReason, e.g. a Continue to Book Two button. */
@@ -61,6 +63,7 @@ export const NarrativeStream: React.FC<NarrativeStreamProps> = ({
   onPerformCheckRoll,
   characterStats,
   checkModifierLabel,
+  checkButtonLabel,
   lockedReason,
   lockedAction,
   renderAfterMessage,
@@ -357,16 +360,18 @@ export const NarrativeStream: React.FC<NarrativeStreamProps> = ({
                   <Lock className="w-3.5 h-3.5" />
                 </span>
                 <span className="text-xs font-serif font-bold text-amber-200 uppercase tracking-wide">
-                  Mandatory Check Required
+                  {pendingCheck.kind === 'attack' ? 'Attack Roll' : pendingCheck.kind === 'spell' ? 'Spell' : pendingCheck.kind === 'save' ? 'Saving Throw Required' : 'Mandatory Check Required'}
                 </span>
               </div>
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                DC {pendingCheck.dc} • {pendingCheck.difficultyLabel || 'Medium'}
-              </span>
+              {pendingCheck.kind !== 'attack' && pendingCheck.kind !== 'spell' && (
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                  DC {pendingCheck.dc} • {pendingCheck.difficultyLabel || 'Medium'}
+                </span>
+              )}
             </div>
 
             <p className="text-xs text-slate-200 leading-relaxed font-sans">
-              <strong className="text-amber-300">{pendingCheck.skill} Check:</strong> {pendingCheck.reason}
+              <strong className="text-amber-300">{pendingCheck.kind === 'attack' ? `Attack${pendingCheck.target ? ` on ${pendingCheck.target}` : ''}` : pendingCheck.kind === 'spell' ? `${pendingCheck.spell || pendingCheck.skill}${pendingCheck.target ? ` at ${pendingCheck.target}` : ''}` : `${pendingCheck.skill} ${pendingCheck.kind === 'save' ? 'Save' : 'Check'}`}:</strong> {pendingCheck.reason}
             </p>
 
             {/* Big Action Roll Button */}
@@ -378,7 +383,7 @@ export const NarrativeStream: React.FC<NarrativeStreamProps> = ({
                   className="w-full py-2.5 px-4 rounded bg-gradient-to-r from-amber-500 via-amber-400 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg hover:shadow-amber-500/20 transition transform hover:-translate-y-0.5"
                 >
                   <Dices className="w-4 h-4 animate-spin text-slate-950" />
-                  <span>{pendingCheck.kind === 'death_save' ? 'Roll a death save (d20, 10 or more succeeds)' : checkModifierLabel ? `Roll ${pendingCheck.skill} (d20 ${checkModifierLabel})` : `Roll ${pendingCheck.skill} (d20 ${modifier >= 0 ? `+ ${modifier}` : `- ${Math.abs(modifier)}`} [${statKey}])`}</span>
+                  <span>{checkButtonLabel ? checkButtonLabel : pendingCheck.kind === 'death_save' ? 'Roll a death save (d20, 10 or more succeeds)' : checkModifierLabel ? `Roll ${pendingCheck.skill} (d20 ${checkModifierLabel})` : `Roll ${pendingCheck.skill} (d20 ${modifier >= 0 ? `+ ${modifier}` : `- ${Math.abs(modifier)}`} [${statKey}])`}</span>
                 </button>
               );
             })()}

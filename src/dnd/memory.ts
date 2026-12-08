@@ -9,6 +9,8 @@ import { MemoryState, addEntry, deleteEntry, emptyMemory } from '../memory/memor
 import { PromptMeter, buildPrompt } from '../memory/promptBuilder';
 import { Completer, Turn, shouldSummarize, summarize, summaryPatch } from '../memory/summarizer';
 import { DEFAULT_CHAPTERS } from './applyTurn';
+import { RulesMode, rulesModeFor } from './rules';
+import { stateBlock } from '../engine/state';
 
 /** Leaves room for the game master prompt, the genre corpus and the roadmap. */
 const DND_CONTEXT_TOKENS = 24_000;
@@ -29,38 +31,14 @@ export function dndContextBudget(localContext?: number): { contextTokens: number
   return { contextTokens: Math.max(1_500, Math.floor(localContext * 0.8) - LOCAL_DND_SYSTEM_TOKENS), replyReserve: LOCAL_DND_REPLY_TOKENS };
 }
 
-const n = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
-const mod = (score: number) => {
-  const m = Math.floor((score - 10) / 2);
-  return m >= 0 ? `+${m}` : String(m);
-};
-
 /**
- * Everything the model must treat as true about the hero right now. HP 0 is sent as 0
- * (the old prompt used `||` and turned it into 12), and inventory and conditions are sent.
+ * Everything the model must treat as true about the hero right now (the engine's state
+ * block, src/engine/state.ts). HP 0 is sent as 0, and inventory, conditions, slots, foes,
+ * who is present and quest flags are sent.
  */
-export function currentStateBlock(c: Partial<CharacterSheet> | undefined, world?: Partial<GameWorldState>, outline?: Partial<DMStoryOutline>): string {
+export function currentStateBlock(c: Partial<CharacterSheet> | undefined, world?: Partial<GameWorldState>, outline?: Partial<DMStoryOutline>, mode?: RulesMode): string {
   if (!c) return '';
-  const hp = n(c.hp, 12);
-  const maxHp = n(c.maxHp, Math.max(hp, 12));
-  const s = c.stats;
-  const items = (c.inventory ?? []).map((i) => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ''}${i.isEquipped ? ' (equipped)' : ''}`);
-  const lines = [
-    'CURRENT STATE (true right now; do not contradict it)',
-    `Hero: ${c.name || 'Hero'} (${c.gender || 'they/them'}), level ${n(c.level, 1)} ${c.roleClass || 'Adventurer'}${c.raceOrigin ? `, ${c.raceOrigin}` : ''}`,
-    `HP: ${hp}/${maxHp}${c.tempHp ? ` (+${c.tempHp} temporary)` : ''}${hp <= 0 ? ' (down: unconscious or dying)' : ''}. AC ${n(c.armorClass, 10)}.`,
-    s ? `Abilities: STR ${s.str} (${mod(s.str)}), DEX ${s.dex} (${mod(s.dex)}), CON ${s.con} (${mod(s.con)}), INT ${s.int} (${mod(s.int)}), WIS ${s.wis} (${mod(s.wis)}), CHA ${s.cha} (${mod(s.cha)})` : '',
-    `Inventory: ${items.length ? items.join(', ') : 'nothing'}`,
-    `Conditions: ${c.statusEffects?.length ? c.statusEffects.join(', ') : 'none'}`,
-    c.spells?.length ? `Spells: ${c.spells.join(', ')}` : '',
-    world?.currentLocation ? `Location: ${world.currentLocation}` : '',
-    world?.activeQuest ? `Quest: ${world.activeQuest}` : '',
-    chapterLine(world, outline),
-    c.gold !== undefined ? `Gold: ${c.gold}` : '',
-    c.xp !== undefined ? `XP: ${c.xp}` : '',
-    c.deathSaves && hp <= 0 ? `Death saves: ${c.deathSaves.successes} successes, ${c.deathSaves.failures} failures` : ''
-  ];
-  return lines.filter(Boolean).join('\n');
+  return stateBlock(c, world, chapterLine(world, outline), mode);
 }
 
 /** CURRENT CHAPTER: N of M, with the chapter's roadmap text (S10). */
@@ -93,7 +71,7 @@ export function experienceMemory(exp: Pick<Experience, 'memory'>): MemoryState {
  */
 export function buildDndContext(exp: Experience, logs: LogMessage[] = exp.logs, recallScores?: Record<string, number> | null, localContext?: number): { contents: string; meter: PromptMeter } {
   const memory = experienceMemory(exp);
-  const sheet = currentStateBlock(exp.character, exp.gameWorldState);
+  const sheet = currentStateBlock(exp.character, exp.gameWorldState, exp.storyOutline, rulesModeFor(exp.category));
   const built = buildPrompt({
     system: '',
     sheets: [sheet],

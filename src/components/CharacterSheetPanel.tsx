@@ -14,7 +14,7 @@ import {
   Camera,
   Info
 } from 'lucide-react';
-import { CharacterSheet, ExperienceCategory } from '../types';
+import { CharacterSheet, ExperienceCategory, GameWorldState } from '../types';
 import { generateAvatarAI } from '../lib/geminiService';
 
 interface CharacterSheetPanelProps {
@@ -27,6 +27,8 @@ interface CharacterSheetPanelProps {
   selectedModel?: string;
   /** Full 5e shows AC, initiative, XP, gold, proficiencies and death saves; Narrative dice hides them. */
   rulesMode?: RulesMode;
+  /** The engine's scene state: foes, who is present, time of day and quest flags. */
+  world?: Pick<GameWorldState, 'foes' | 'npcsPresent' | 'questFlags' | 'timeOfDay'>;
 }
 
 export const CharacterSheetPanel: React.FC<CharacterSheetPanelProps> = ({
@@ -37,7 +39,8 @@ export const CharacterSheetPanel: React.FC<CharacterSheetPanelProps> = ({
   currentLocation = 'Starting Area',
   recentStoryContext = '',
   selectedModel = '',
-  rulesMode = 'narrative'
+  rulesMode = 'narrative',
+  world
 }) => {
   const full = rulesMode === 'full5e';
   const [physicalDesc, setPhysicalDesc] = useState(character.physicalDescription || '');
@@ -283,6 +286,38 @@ export const CharacterSheetPanel: React.FC<CharacterSheetPanelProps> = ({
         </div>
       </div>
 
+      {/* The scene, as the engine keeps it */}
+      {(world?.foes?.length || world?.npcsPresent?.length || world?.questFlags?.length) ? (
+        <div className="p-3 rounded bg-[#0A0A0F] border border-white/10 space-y-2 text-[11px]">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
+            <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider">
+              <Swords className="w-3.5 h-3.5 text-red-400" />
+              In this scene
+            </span>
+            {world?.timeOfDay && <span className="text-[9px] font-mono text-slate-500">{world.timeOfDay}</span>}
+          </div>
+          {!!world?.foes?.length && (
+            <ul className="space-y-1" aria-label="Foes">
+              {world.foes.map((f) => (
+                <li key={f.id} className="flex items-center gap-2">
+                  <span className="text-red-200 font-mono w-32 truncate" title={f.name}>{f.name}</span>
+                  <span className="flex-1 h-1.5 rounded bg-white/10 overflow-hidden" aria-hidden="true">
+                    <span className="block h-full bg-red-500" style={{ width: `${Math.max(0, Math.min(100, (f.hp / Math.max(1, f.maxHp)) * 100))}%` }} />
+                  </span>
+                  <span className="text-slate-400 font-mono text-[10px]">{f.hp}/{f.maxHp} HP{full ? `, AC ${f.ac}` : ''}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {!!world?.npcsPresent?.length && (
+            <p className="text-slate-300"><span className="text-slate-500">Present: </span>{world.npcsPresent.map((p) => `${p.name}${p.attitude ? ` (${p.attitude})` : ''}`).join(', ')}</p>
+          )}
+          {!!world?.questFlags?.length && (
+            <p className="text-slate-400"><span className="text-slate-500">Story so far: </span>{world.questFlags.map((f) => f.replace(/_/g, ' ')).join(' · ')}</p>
+          )}
+        </div>
+      ) : null}
+
       {/* Active Status Conditions */}
       <div className="p-3 rounded bg-[#0A0A0F] border border-white/10 space-y-2">
         <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
@@ -382,6 +417,11 @@ export const CharacterSheetPanel: React.FC<CharacterSheetPanelProps> = ({
           <span className="text-[9px] font-mono text-slate-500">Story-Managed</span>
         </div>
 
+        {full && !!character.spellSlots?.length && (
+          <p className="text-[10px] font-mono text-blue-200" aria-label="Spell slots">
+            Slots: {character.spellSlots.map((sl) => `level ${sl.level} ${sl.max - sl.used}/${sl.max}`).join(' · ')}
+          </p>
+        )}
         {(character.spells || []).length === 0 ? (
           <p className="text-[11px] text-slate-500 italic">No spells or magical powers unlocked yet.</p>
         ) : (

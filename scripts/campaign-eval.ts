@@ -96,7 +96,7 @@ const { buildDndContext, dndTurns, experienceMemory, memoryFromTurn } = await im
 const { applyDelta, applyWorld, rulesModeOf } = await import('../src/dnd/applyTurn');
 const { cleanNarration } = await import('../src/dnd/cleanNarration');
 const { addFoes } = await import('../src/engine/combat');
-const { applyReported, syncSlots } = await import('../src/engine/state');
+const { RESULT_TURN, applyReported, syncSlots } = await import('../src/engine/state');
 const { planFor, resolveRoll, resultMessage } = await import('../src/engine/turn');
 const { engineStep, needsIntent } = await import('../src/engine/intent');
 const { startScene } = await import('../src/memory/memoryStore');
@@ -190,7 +190,7 @@ const HP_NUMBERS = /\b\d+\s*(hp|hit points)\b/i;
 const TEMPLATE = /<\|im_(start|end)\|>|<\/?(start_of_turn|end_of_turn)>|\[\/?INST\]|<\|eot_id\|>/;
 
 /** One narrator call plus the engine's check of what it reported, as the play screen does it. */
-async function narrate(exp: Exp, text: string, engineFacts: string[], checkResolved: boolean, t: TurnLog, engineActed: { potion?: boolean; rest?: boolean } = {}): Promise<Exp> {
+async function narrate(exp: Exp, text: string, engineFacts: string[], checkResolved: boolean, t: TurnLog, engineActed: import('../src/engine/state').EngineActed = {}): Promise<Exp> {
   const logs = [...exp.logs, { id: `p_${uid()}`, sender: 'player' as const, text, timestamp: now() }];
   const temp: Exp = { ...exp, logs, pendingCheck: checkResolved ? null : exp.pendingCheck };
   callKind = 'narration';
@@ -257,7 +257,7 @@ async function roll(exp: Exp, t: TurnLog): Promise<Exp> {
   t.lines.push(`Roll: ${plan ? `${plan.label} d20=${natural} total=${total}` : 'no d20'} -> ${r.facts.join(' ')}`);
   const next = { ...exp, character: r.character, gameWorldState: r.world };
   const before = next.character.hp;
-  const out = await narrate(next, resultMessage(r), [], true, t);
+  const out = await narrate(next, resultMessage(r), [], true, t, RESULT_TURN);
   const narration = out.logs.filter((l) => l.sender === 'dm').at(-1)!.text.toLowerCase();
   // The hero's own attack is the first fact; foes' attacks follow.
   const hit = check.kind === 'attack' && /: HIT\./.test(r.facts[0] ?? '');
@@ -280,7 +280,7 @@ async function playTurn(exp: Exp, n: number): Promise<{ exp: Exp; log: TurnLog }
   const text = await playerLine(exp, nudges[(n - 1) % nudges.length]);
   const t: TurnLog = { n, player: text, lines: [], checks: [] };
   let facts: string[] = [];
-  let acted: { potion?: boolean; rest?: boolean } = {};
+  let acted: import('../src/engine/state').EngineActed = {};
   let cur = exp;
   if (needsIntent(text, exp.character, exp.gameWorldState)) {
     callKind = 'intent';
@@ -302,7 +302,7 @@ async function playTurn(exp: Exp, n: number): Promise<{ exp: Exp; log: TurnLog }
         return { exp: await roll({ ...exp, logs, character: step.character, gameWorldState: step.world, pendingCheck: step.check }, t), log: t };
       }
       facts = step.facts;
-      acted = { potion: intent.action === 'use_item', rest: intent.action === 'rest' };
+      acted = { potion: intent.action === 'use_item', rest: intent.action === 'rest', fight: !!exp.gameWorldState.foes?.length && !['talk', 'look'].includes(intent.action) };
       if (facts.length) t.lines.push(`Engine facts: ${facts.join(' ')}`);
       cur = { ...exp, character: step.character, gameWorldState: step.world };
     }

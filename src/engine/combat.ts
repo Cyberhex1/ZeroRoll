@@ -200,18 +200,27 @@ function hurtFoe(world: GameWorldState, foe: Foe, amount: number, facts: string[
     return { ...world, foes: (world.foes ?? []).filter((f) => f.id !== foe.id) };
   }
   facts.push(`${foe.name} at ${hp}/${foe.maxHp} HP.`);
-  return { ...world, foes: (world.foes ?? []).map((f) => (f.id === foe.id ? { ...f, hp } : f)) };
+  const woke = foe.condition?.endsOnDamage;
+  if (woke) facts.push(`${foe.name} is no longer ${foe.condition!.name}.`);
+  return { ...world, foes: (world.foes ?? []).map((f) => (f.id === foe.id ? { ...f, hp, condition: woke ? undefined : f.condition } : f)) };
 }
 
-/** Every living foe takes its turn against the hero. */
-export function foesAct(c: CharacterSheet, world: GameWorldState, mode: RulesMode, rand: Rand): { character: CharacterSheet; facts: string[] } {
+/**
+ * Every living foe takes its turn against the hero. A foe asleep, paralyzed or charmed does
+ * nothing; a restrained one attacks at disadvantage; Hold Person and Entangle get a save at the
+ * end of the foe's turn to end them.
+ */
+export function foesAct(c: CharacterSheet, world0: GameWorldState, mode: RulesMode, rand: Rand): { character: CharacterSheet; world: GameWorldState; facts: string[] } {
   let hero = c;
+  let world = world0;
   const facts: string[] = [];
   const r = foeAttackMode(c, mode);
-  for (const foe of world.foes ?? []) {
-    for (let i = 0; i < Math.max(1, foe.attack.count); i++) {
+  for (const foe of world0.foes ?? []) {
+    const cond = foe.condition;
+    if (cond && !cond.acts) facts.push(`${foe.name} is ${cond.name} and does nothing.`);
+    for (let i = 0; i < Math.max(1, foe.attack.count) && (!cond || cond.acts); i++) {
       if (hero.hp <= 0) break;
-      const { natural } = d20(rand, r);
+      const { natural } = d20(rand, cond?.acts ? combine(r, 'disadvantage') : r);
       const total = natural + foe.attack.bonus;
       const hit = natural === 20 || (natural !== 1 && total >= hero.armorClass);
       if (!hit) {
@@ -222,10 +231,16 @@ export function foesAct(c: CharacterSheet, world: GameWorldState, mode: RulesMod
       hero = hurtHero(hero, dmg);
       facts.push(`${foe.name} attacks with ${foe.attack.name}: ${natural === 20 ? 'natural 20, CRITICAL ' : ''}${total} vs AC ${hero.armorClass}: HIT. ${dmg} ${foe.attack.type} damage. ${hero.name || 'The hero'} at ${hero.hp}/${hero.maxHp} HP.`);
     }
+    if (cond?.save) {
+      const save = d20(rand).natural + (foe.mods[cond.save.ability] ?? 0);
+      const ended = save >= cond.save.dc;
+      facts.push(`${foe.name} tries to break free (${cond.save.ability.toUpperCase()} save ${save} vs DC ${cond.save.dc}): ${ended ? `no longer ${cond.name}` : `still ${cond.name}`}.`);
+      if (ended) world = { ...world, foes: (world.foes ?? []).map((f) => (f.id === foe.id ? { ...f, condition: undefined } : f)) };
+    }
     if (hero.hp <= 0) break;
   }
   if (hero.hp <= 0 && c.hp > 0) facts.push(`${hero.name || 'The hero'} drops to 0 HP and falls${mode === 'full5e' ? ', dying' : ''}.`);
-  return { character: hero, facts };
+  return { character: hero, world, facts };
 }
 
 /** The foe a check aims at, made with standard stats when the scene never introduced it. */
@@ -264,7 +279,7 @@ function finishRound(c: CharacterSheet, world: GameWorldState, facts: string[], 
     return { character: c, world, facts, downed: false };
   }
   const back = foesAct(c, world, mode, rand);
-  return { character: back.character, world, facts: [...facts, ...back.facts], downed: c.hp > 0 && back.character.hp <= 0 };
+  return { character: back.character, world: back.world, facts: [...facts, ...back.facts], downed: c.hp > 0 && back.character.hp <= 0 };
 }
 
 /* ------------------------------ saving throws ----------------------------- */
@@ -392,7 +407,12 @@ export function resolveSpell(c0: CharacterSheet, world0: GameWorldState, check: 
   const save = d20(rand).natural + (foe.mods[ab] ?? 0);
   const saved = save >= dc;
   if (!dice) {
-    facts.push(`${rule.name}: ${foe.name} makes a ${ab.toUpperCase()} save, ${save} vs DC ${dc}: ${saved ? 'SAVES, the spell has no effect on it' : 'FAILS, the spell takes hold'}.`);
+    const cond = rule.condition;
+    facts.push(`${rule.name}: ${foe.name} makes a ${ab.toUpperCase()} save, ${save} vs DC ${dc}: ${saved ? 'SAVES, the spell has no effect on it' : `FAILS, the spell takes hold${cond ? `; ${foe.name} is ${cond.name}` : ''}`}.`);
+    if (!saved && cond) {
+      const condition = { name: cond.name, ...(cond.acts ? { acts: true } : {}), ...(cond.endsOnDamage ? { endsOnDamage: true } : {}), ...(cond.repeatSave ? { save: { ability: ab, dc } } : {}) };
+      world = { ...world, foes: (world.foes ?? []).map((f) => (f.id === foe.id ? { ...f, condition } : f)) };
+    }
     return finishRound(c, world, facts, mode, rand);
   }
   const rolled = roll(dice, rand).total;

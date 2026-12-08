@@ -98,7 +98,8 @@ function tierOf(name: string): Tier {
   return 'standard';
 }
 
-const cleanName = (s: string) => s.replace(/\((minion|standard|tough|boss)\)/i, '').replace(/\s+/g, ' ').trim();
+// Drops tier tags and anything in brackets the model copied from the state block ("Kobold 1 (7/7 HP)").
+const cleanName = (s: string) => s.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
 
 /** "Goblin x2", "2 Goblins", "Goblin (3)" → name and count. */
 function foeCount(raw: string): { name: string; count: number } {

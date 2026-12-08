@@ -155,6 +155,12 @@ describe('rests and reported changes', () => {
     expect(rest(tired, world(['Goblin']), 'long').fact).toBe('No long rest while foes are in the scene.');
   });
 
+  it('does not add a foe again when the model copies the state block name', () => {
+    const w = world(['Kobold x2']);
+    const r = addFoes(w.foes!, ['Kobold 1 (7/7 HP)', 'Kobold 2 (7/7 HP)', 'Human Scout (14/14 HP)'], 3);
+    expect(r.foes.map((f) => f.name)).toEqual(['Kobold 1', 'Kobold 2', 'Human Scout']);
+  });
+
   it('Sleep and Hold Person stop a foe acting until damage or a save ends them', () => {
     const caster = { ...wizard, spells: [...wizard.spells, 'Sleep', 'Hold Person'] };
     const sleep = resolveSpell(caster, world(['Goblin']), { skill: 'Sleep', dc: 10, reason: '', kind: 'spell', spell: 'Sleep', target: 'Goblin' }, 'full5e', seq(d(20, 2)));

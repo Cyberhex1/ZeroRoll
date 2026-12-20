@@ -52,6 +52,18 @@ async fn error_text(res: reqwest::Response) -> String {
     format!("Ollama error ({status}): {msg}")
 }
 
+/// Embedding models (nomic-embed-text, bge, ...) answer "does not support chat", so they are
+/// never offered as the model that plays the game.
+pub(crate) fn can_chat(m: &Value) -> bool {
+    let name = m["name"].as_str().unwrap_or("").to_lowercase();
+    let details = &m["details"];
+    let mut families: Vec<String> = details["families"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_lowercase)).collect()).unwrap_or_default();
+    if let Some(f) = details["family"].as_str() {
+        families.push(f.to_lowercase());
+    }
+    !(name.contains("embed") || name.starts_with("bge") || name.contains("/bge") || families.iter().any(|f| f.contains("bert")))
+}
+
 #[tauri::command]
 pub async fn ollama_status() -> OllamaStatus {
     let Ok(c) = client(Duration::from_secs(3)) else { return OllamaStatus { running: false, version: None, models: vec![] } };
@@ -64,7 +76,7 @@ pub async fn ollama_status() -> OllamaStatus {
             .json::<Value>()
             .await
             .ok()
-            .and_then(|v| v["models"].as_array().map(|a| a.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect()))
+            .and_then(|v| v["models"].as_array().map(|a| a.iter().filter(|m| can_chat(m)).filter_map(|m| m["name"].as_str().map(String::from)).collect()))
             .unwrap_or_default(),
         Err(_) => vec![],
     };
@@ -264,6 +276,15 @@ mod tests {
     fn gemma_ends_on_an_open_model_turn() {
         let (p, _) = build_prompt("gemma", Some("Be brief."), &[json!({"role":"user","content":"Hi"})]).unwrap();
         assert_eq!(p, "<start_of_turn>user\nBe brief.\n\nHi<end_of_turn>\n<start_of_turn>model\n");
+    }
+
+    #[test]
+    fn embedding_models_are_not_offered_for_chat() {
+        use super::can_chat;
+        assert!(!can_chat(&json!({"name":"nomic-embed-text:latest","details":{"family":"nomic-bert","families":["nomic-bert"]}})));
+        assert!(!can_chat(&json!({"name":"mxbai-embed-large:latest","details":{"family":"bert"}})));
+        assert!(can_chat(&json!({"name":"hf.co/TheDrummer/Rocinante-12B-v1.1-GGUF:Q4_K_M","details":{"family":"llama","families":["llama"]}})));
+        assert!(can_chat(&json!({"name":"gemma3:12b","details":{"family":"gemma3"}})));
     }
 
     #[test]

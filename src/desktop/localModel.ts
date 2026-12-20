@@ -97,6 +97,11 @@ export function saveLocalModelSettings(s: LocalModelSettings): void {
   } catch (_) {}
 }
 
+/** Embedding models (nomic-embed-text, bge-m3, ...) cannot chat, so a saved one is ignored. */
+export function isChatModelTag(tag: string): boolean {
+  return !/embed|(^|\/)bge/i.test(tag);
+}
+
 /** The local model for the router's basic tier, or null when it should not be used. */
 export function localBasicTier(): { model: string; context: number; promptFormat?: ModelPick['promptFormat']; allTurns: boolean } | null {
   if (!isTauri()) {
@@ -105,7 +110,7 @@ export function localBasicTier(): { model: string; context: number; promptFormat
     return pc ? { model: pc.model, context: pc.context, allTurns: true } : null;
   }
   const s = getLocalModelSettings();
-  if (!s.enabled || !s.model) return null;
+  if (!s.enabled || !s.model || !isChatModelTag(s.model)) return null;
   return { model: s.model, context: s.context ?? 8192, promptFormat: pickForTag(s.model)?.promptFormat, allTurns: s.allTurns === true };
 }
 
@@ -132,7 +137,7 @@ const OLLAMA_URL = /^https?:\/\/(localhost|127\.0\.0\.1)(:11434)?(\/v1)?\/?$/i;
  * their prompt format. Returns null for any other provider or endpoint.
  */
 export function localCallFor(provider: string, model: string, baseUrl?: string): { context: number; promptFormat?: ModelPick['promptFormat'] } | null {
-  if (provider !== 'custom' || !isTauri() || !model) return null;
+  if (provider !== 'custom' || !isTauri() || !model || !isChatModelTag(model)) return null;
   if (baseUrl && !OLLAMA_URL.test(baseUrl.trim())) return null;
   const pick = pickForTag(model);
   const s = getLocalModelSettings();
@@ -150,5 +155,5 @@ export async function listOllamaModels(): Promise<string[]> {
   const { invoke } = await import('@tauri-apps/api/core');
   let s = await invoke<OllamaStatus>('ollama_status');
   if (!s.running) s = await invoke<OllamaStatus>('ollama_start').catch(() => s);
-  return s.running ? s.models : [];
+  return s.running ? s.models.filter(isChatModelTag) : [];
 }

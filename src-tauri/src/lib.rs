@@ -3,6 +3,7 @@
 //! router's basic tier can use a local model, and serve the app to a phone on the same
 //! Wi-Fi so it can play with that model too.
 
+mod google_signin;
 mod ollama;
 mod phone;
 mod system;
@@ -24,6 +25,7 @@ pub fn run() {
             phone::phone_start,
             phone::phone_stop,
             phone::phone_set_model,
+            google_signin::google_signin,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZeroRoll");

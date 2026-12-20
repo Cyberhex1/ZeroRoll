@@ -16,6 +16,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithCredential,
   signInWithRedirect,
   getRedirectResult,
   signInWithEmailAndPassword,
@@ -28,6 +29,7 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import { Experience, UserProfile, UserSettings } from '../types';
 import type { KeyVault } from './keyVault';
+import { isTauri } from './platform';
 
 // Initialize Firebase App
 export const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
@@ -174,6 +176,7 @@ export async function testFirestoreConnection(): Promise<boolean> {
 
 // Google Sign In (Popup)
 export async function signInWithGoogle(): Promise<User | null> {
+  if (isTauri()) return signInWithGoogleOnDesktop();
   try {
     const result = await signInWithPopup(auth, googleProvider);
     const user = result.user;
@@ -185,6 +188,48 @@ export async function signInWithGoogle(): Promise<User | null> {
     console.error('Google Auth Error:', error);
     throw error;
   }
+}
+
+/** The website that hosts /desktop-signin for the PC app. */
+export const DESKTOP_SIGNIN_SITE = (import.meta.env.VITE_SITE_URL || 'https://zeroroll.pages.dev').replace(/\/+$/, '');
+
+/**
+ * PC app: Google refuses sign-in pop-ups inside the app window, so the app opens the website's
+ * /desktop-signin page in the player's own browser. That page signs in with Google and sends the
+ * Google tokens back to the app on 127.0.0.1 (src-tauri/src/google_signin.rs).
+ */
+async function signInWithGoogleOnDesktop(): Promise<User | null> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  const state = crypto.randomUUID().replace(/-/g, '');
+  const reply = await invoke<Record<string, string>>('google_signin', { site: DESKTOP_SIGNIN_SITE, state });
+  if (reply.state !== state) throw new Error('Sign-in reply did not match. Please try again.');
+  if (reply.error || (!reply.id_token && !reply.access_token)) {
+    const err: any = new Error(reply.error_message || 'Google sign-in was cancelled in the browser.');
+    err.code = reply.error || 'auth/cancelled-popup-request';
+    throw err;
+  }
+  const credential = GoogleAuthProvider.credential(reply.id_token || null, reply.access_token || null);
+  const result = await signInWithCredential(auth, credential);
+  await syncUserRecord(result.user);
+  return result.user;
+}
+
+/** Website side of the PC app's sign-in: Google pop-up, then hand the tokens to the app on this computer. */
+export async function signInForDesktopApp(port: number, state: string): Promise<void> {
+  const back = new URL(`http://127.0.0.1:${port}/callback`);
+  back.searchParams.set('state', state);
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    const cred = GoogleAuthProvider.credentialFromResult(result);
+    if (!cred?.idToken && !cred?.accessToken) throw new Error('Google did not return a sign-in token.');
+    if (cred.idToken) back.searchParams.set('id_token', cred.idToken);
+    if (cred.accessToken) back.searchParams.set('access_token', cred.accessToken);
+  } catch (error: any) {
+    if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') throw error;
+    back.searchParams.set('error', String(error?.code || 'auth/internal-error'));
+    back.searchParams.set('error_message', String(error?.message || 'Sign-in failed.'));
+  }
+  window.location.href = back.toString();
 }
 
 // Google Sign In (Redirect fallback - works when popups/third-party cookies are blocked)

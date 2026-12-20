@@ -1,4 +1,4 @@
-import {StrictMode} from 'react';
+import {StrictMode, lazy, Suspense} from 'react';
 import {createRoot} from 'react-dom/client';
 import { BrowserRouter, HashRouter } from 'react-router';
 import App from './App.tsx';
@@ -16,12 +16,22 @@ if (isTauri()) {
   AI_PROVIDERS.custom.tagline = 'Models you downloaded with Ollama. Free, private, works offline.';
 }
 
+// The website page the PC app opens in the player's browser for Google sign-in.
+const DesktopSignIn = lazy(() => import('./components/DesktopSignIn'));
+const desktopSignIn = !isTauri() && window.location.pathname.replace(/\/+$/, '') === '/desktop-signin';
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <Router>
-        <App />
-      </Router>
+      {desktopSignIn ? (
+        <Suspense fallback={null}>
+          <DesktopSignIn />
+        </Suspense>
+      ) : (
+        <Router>
+          <App />
+        </Router>
+      )}
     </ErrorBoundary>
   </StrictMode>,
 );

@@ -36,5 +36,9 @@
       "regular": { "name": "Gemma 3 27B", "ollama": "gemma3:27b", "sizeGb": 17, "context": 16384, "verified": false },
       "uncensored": { "name": "Mistral Small 3.2 24B (high quality)", "ollama": "hf.co/bartowski/mistralai_Mistral-Small-3.2-24B-Instruct-2506-GGUF:Q6_K", "promptFormat": "mistral", "sizeGb": 19.3, "context": 16384, "verified": false }
     }
+  ],
+  "$extras": "More picks offered under the band's two, for cards with at least minVramGb. mature=true ones only show with Mature content on.",
+  "extras": [
+    { "name": "NemoMix Unleashed 12B", "ollama": "hf.co/bartowski/NemoMix-Unleashed-12B-GGUF:Q4_K_M", "promptFormat": "mistral", "sizeGb": 7.5, "context": 8192, "minVramGb": 9.5, "mature": true, "verified": false }
   ]
 }

@@ -41,7 +41,15 @@ export interface OllamaStatus {
   models: string[];
 }
 
+/** Extra picks on top of a band's two, for cards with at least `minVramGb`. */
+export interface ExtraPick extends ModelPick {
+  minVramGb: number;
+  /** Offered only with Mature content on. */
+  mature?: boolean;
+}
+
 export const BANDS: Band[] = (recommendations as { bands: Band[] }).bands;
+export const EXTRAS: ExtraPick[] = (recommendations as unknown as { extras?: ExtraPick[] }).extras ?? [];
 
 /** The largest band the machine fits; on CPU only, the CPU band. */
 export function bandFor(info: Pick<SystemInfo, 'usable_vram_gb' | 'backend'>): Band {
@@ -53,7 +61,8 @@ export function bandFor(info: Pick<SystemInfo, 'usable_vram_gb' | 'backend'>): B
 
 /** Uncensored picks are offered only when the player has Mature content turned on. */
 export function picksFor(band: Band, mature: boolean): ModelPick[] {
-  return mature ? [band.regular, band.uncensored] : [band.regular];
+  const extras = EXTRAS.filter((e) => band.minVramGb >= e.minVramGb && (mature || !e.mature));
+  return [...(mature ? [band.regular, band.uncensored] : [band.regular]), ...extras];
 }
 
 /** Ollama lists a pulled model as "<tag>" or "<tag>:latest"; library tags compare case-insensitively. */
@@ -119,7 +128,7 @@ export function localContextFor(tier: 'basic' | 'good' | 'best'): number | undef
 /** The recommendation a pulled tag came from, if any. */
 export function pickForTag(tag: string): ModelPick | undefined {
   for (const b of BANDS) for (const p of [b.regular, b.uncensored]) if (p.ollama.toLowerCase() === tag.toLowerCase()) return p;
-  return undefined;
+  return EXTRAS.find((p) => p.ollama.toLowerCase() === tag.toLowerCase());
 }
 
 /* --------------------------- the Custom / Local provider -------------------------- */

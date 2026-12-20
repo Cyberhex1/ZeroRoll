@@ -23,6 +23,7 @@ import { KeySyncPanel } from './KeySyncPanel';
 import { isTauri } from '../lib/platform';
 
 const LocalModelPanel = React.lazy(() => import('../desktop/LocalModelPanel'));
+const UpdatePanel = React.lazy(() => import('../desktop/UpdatePanel'));
 
 interface SettingsModalProps {
   user: User | null;
@@ -177,6 +178,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* PC app only: local model */}
         {isTauri() && (
           <React.Suspense fallback={null}>
+            <UpdatePanel />
             <LocalModelPanel />
           </React.Suspense>
         )}

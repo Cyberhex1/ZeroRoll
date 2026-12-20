@@ -1,0 +1,137 @@
+name: PC app release
+
+# Builds the signed Windows installer and publishes it to the "desktop-updates" release.
+# Installed copies of the PC app read latest.json from that release at startup and
+# update themselves. Each run gets version MAJOR.MINOR.<run number>, so it always counts up.
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   TAURI_SIGNING_PRIVATE_KEY           the private key matching plugins.updater.pubkey
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'public/**'
+      - 'stories/**'
+      - 'index.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.ts'
+      - '.github/workflows/desktop-release.yml'
+  # Pull requests that change this workflow build and sign the installer but publish nothing.
+  pull_request:
+    paths: ['.github/workflows/desktop-release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_TAG: desktop-updates
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the signing key is set
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secrets first."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Set the version
+        id: version
+        run: |
+          VERSION=$(node -e "
+            const fs = require('fs');
+            const p = 'src-tauri/tauri.conf.json';
+            const c = JSON.parse(fs.readFileSync(p, 'utf8'));
+            const [major, minor] = c.version.split('.');
+            c.version = major + '.' + minor + '.' + process.env.GITHUB_RUN_NUMBER;
+            fs.writeFileSync(p, JSON.stringify(c, null, 2) + '\n');
+            console.log(c.version);
+          ")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building ZeroRoll $VERSION"
+
+      - run: npm ci
+
+      - name: Build the installer
+        env:
+          VITE_STORY_MODE: 'true'
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles nsis
+
+      - name: Keep the pull request build
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZeroRoll-setup-${{ steps.version.outputs.version }}
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe*
+
+      - name: Publish to the desktop-updates release
+        if: github.event_name != 'pull_request'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          DIR=src-tauri/target/release/bundle/nsis
+          SETUP="ZeroRoll_${VERSION}_x64-setup.exe"
+          test -f "$DIR/$SETUP" && test -f "$DIR/$SETUP.sig"
+          cp "$DIR/$SETUP" ZeroRoll-setup.exe
+
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "ZeroRoll PC app" \
+              --notes "Download **ZeroRoll-setup.exe** and run it once. After that the app updates itself."
+          fi
+
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${SETUP}"
+          SIG_FILE="$DIR/$SETUP.sig" URL="$URL" node -e "
+            const fs = require('fs');
+            const notes = (process.env.NOTES || '').split('\n')[0] || 'A new version of ZeroRoll.';
+            fs.writeFileSync('latest.json', JSON.stringify({
+              version: process.env.VERSION,
+              notes,
+              pub_date: new Date().toISOString(),
+              platforms: { 'windows-x86_64': { signature: fs.readFileSync(process.env.SIG_FILE, 'utf8').trim(), url: process.env.URL } },
+            }, null, 2));
+          "
+
+          # Upload the installer before latest.json, so the app never sees a version it can't download.
+          gh release upload "$RELEASE_TAG" "$DIR/$SETUP" ZeroRoll-setup.exe --clobber
+          gh release upload "$RELEASE_TAG" latest.json --clobber
+
+          # Keep the newest three versioned installers; older ones are no longer offered.
+          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' \
+            | grep -E '^ZeroRoll_[0-9.]+_x64-setup\.exe$' \
+            | sort -t. -k3,3n \
+            | head -n -3 \
+            | while read -r old; do gh release delete-asset "$RELEASE_TAG" "$old" -y; done
+
+          echo "Published ZeroRoll $VERSION" >> "$GITHUB_STEP_SUMMARY"

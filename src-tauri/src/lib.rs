@@ -9,6 +9,10 @@ mod system;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Updates: the installed app checks GitHub releases for a newer signed build
+        // (see the desktop-release workflow) and restarts into it.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(ollama::Pulls::default())
         .invoke_handler(tauri::generate_handler![
             system::system_check,

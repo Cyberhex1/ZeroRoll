@@ -2,6 +2,7 @@
 //! browser cannot do: look at the machine and talk to Ollama on localhost, so the
 //! router's basic tier can use a local model.
 
+mod google_signin;
 mod ollama;
 mod system;
 
@@ -17,6 +18,7 @@ pub fn run() {
             ollama::ollama_pull,
             ollama::cancel_pull,
             ollama::ollama_chat,
+            google_signin::google_signin,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZeroRoll");

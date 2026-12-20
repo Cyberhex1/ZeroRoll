@@ -1,5 +1,6 @@
 import { useDialog } from './ui/useDialog';
 import React, { useState } from 'react';
+import { isTauri } from '../lib/platform';
 import {
   User,
   Lock,
@@ -48,6 +49,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isDomainError, setIsDomainError] = useState(false);
 
+  const pcApp = isTauri();
   const dialog = useDialog(onClose, { labelledBy: 'auth-title', active: isOpen });
   if (!isOpen) return null;
 
@@ -263,6 +265,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <span>Continue with Google</span>
             </button>
 
+            {pcApp ? (
+              <p className="text-center text-[11px] text-slate-400">
+                {isLoading ? 'Finish signing in with Google in your browser, then come back here.' : 'Opens Google sign-in in your web browser.'}
+              </p>
+            ) : (
             <div className="flex justify-center">
               <button
                 type="button"
@@ -274,6 +281,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 Popup not opening? Sign in via Full-Page Redirect
               </button>
             </div>
+            )}
 
             <div className="relative flex py-1 items-center">
               <div className="flex-grow border-t border-white/10"></div>

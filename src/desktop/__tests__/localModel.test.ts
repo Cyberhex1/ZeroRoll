@@ -34,3 +34,13 @@ describe('prompt formats', () => {
     expect(pickForTag('gemma3:12b')?.promptFormat).toBeUndefined();
   });
 });
+
+describe('isChatModelTag', () => {
+  it('drops embedding models that cannot chat', async () => {
+    const { isChatModelTag } = await import('../localModel');
+    expect(isChatModelTag('nomic-embed-text:latest')).toBe(false);
+    expect(isChatModelTag('bge-m3')).toBe(false);
+    expect(isChatModelTag('hf.co/TheDrummer/Rocinante-12B-v1.1-GGUF:Q4_K_M')).toBe(true);
+    expect(isChatModelTag('gemma3:12b')).toBe(true);
+  });
+});

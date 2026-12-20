@@ -30,6 +30,9 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import { Experience, UserProfile, UserSettings } from '../types';
 import type { KeyVault } from './keyVault';
 import { isTauri } from './platform';
+import { isLanReturnAddress, phoneLink } from '../desktop/phoneClient';
+
+export { isLanReturnAddress };
 
 // Initialize Firebase App
 export const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
@@ -177,6 +180,7 @@ export async function testFirestoreConnection(): Promise<boolean> {
 // Google Sign In (Popup)
 export async function signInWithGoogle(): Promise<User | null> {
   if (isTauri()) return signInWithGoogleOnDesktop();
+  if (phoneLink()) return signInWithGoogleOnPhone();
   try {
     const result = await signInWithPopup(auth, googleProvider);
     const user = result.user;
@@ -214,22 +218,65 @@ async function signInWithGoogleOnDesktop(): Promise<User | null> {
   return result.user;
 }
 
-/** Website side of the PC app's sign-in: Google pop-up, then hand the tokens to the app on this computer. */
-export async function signInForDesktopApp(port: number, state: string): Promise<void> {
-  const back = new URL(`http://127.0.0.1:${port}/callback`);
-  back.searchParams.set('state', state);
+/**
+ * A phone playing from the PC app's address on the home network (http://192.168.x.x:7878)
+ * can't use Google sign-in there: Firebase only accepts its listed websites. Like the PC app,
+ * the phone goes to the website's /desktop-signin page, signs in with Google there, and comes
+ * back with the tokens in the address's #fragment (never sent to any server).
+ */
+const PHONE_SIGNIN_STATE = 'zeroroll_phone_signin_state';
+const PHONE_SIGNIN_HASH = '#zr-signin?';
+
+async function signInWithGoogleOnPhone(): Promise<User | null> {
+  const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+  localStorage.setItem(PHONE_SIGNIN_STATE, state);
+  const url = new URL(`${DESKTOP_SIGNIN_SITE}/desktop-signin`);
+  url.searchParams.set('return', window.location.origin);
+  url.searchParams.set('state', state);
+  window.location.href = url.toString();
+  // The page goes away; finishPhoneSignIn picks up when the phone comes back.
+  return new Promise<User | null>(() => {});
+}
+
+/** At start-up on a paired phone: finish a sign-in that came back from the website. */
+export async function finishPhoneSignIn(): Promise<User | null> {
+  if (typeof window === 'undefined' || !window.location.hash.startsWith(PHONE_SIGNIN_HASH)) return null;
+  const reply = Object.fromEntries(new URLSearchParams(window.location.hash.slice(PHONE_SIGNIN_HASH.length)));
+  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+  const want = localStorage.getItem(PHONE_SIGNIN_STATE);
+  localStorage.removeItem(PHONE_SIGNIN_STATE);
+  if (!want || reply.state !== want) throw new Error('Sign-in reply did not match. Please try again.');
+  if (reply.error || (!reply.id_token && !reply.access_token)) {
+    const err: any = new Error(reply.error_message || 'Google sign-in was cancelled.');
+    err.code = reply.error || 'auth/cancelled-popup-request';
+    throw err;
+  }
+  const credential = GoogleAuthProvider.credential(reply.id_token || null, reply.access_token || null);
+  const result = await signInWithCredential(auth, credential);
+  await syncUserRecord(result.user);
+  return result.user;
+}
+
+/**
+ * Website side of the PC app's sign-in: Google pop-up, then hand the tokens to the app on this
+ * computer (127.0.0.1:port), or back to a phone playing from the PC app's home-network address.
+ */
+export async function signInForDesktopApp(target: { port: number } | { returnTo: string }, state: string): Promise<void> {
+  const phone = 'returnTo' in target;
+  const back = new URLSearchParams();
+  back.set('state', state);
   try {
     const result = await signInWithPopup(auth, googleProvider);
     const cred = GoogleAuthProvider.credentialFromResult(result);
     if (!cred?.idToken && !cred?.accessToken) throw new Error('Google did not return a sign-in token.');
-    if (cred.idToken) back.searchParams.set('id_token', cred.idToken);
-    if (cred.accessToken) back.searchParams.set('access_token', cred.accessToken);
+    if (cred.idToken) back.set('id_token', cred.idToken);
+    if (cred.accessToken) back.set('access_token', cred.accessToken);
   } catch (error: any) {
     if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') throw error;
-    back.searchParams.set('error', String(error?.code || 'auth/internal-error'));
-    back.searchParams.set('error_message', String(error?.message || 'Sign-in failed.'));
+    back.set('error', String(error?.code || 'auth/internal-error'));
+    back.set('error_message', String(error?.message || 'Sign-in failed.'));
   }
-  window.location.href = back.toString();
+  window.location.href = phone ? `${target.returnTo}/${PHONE_SIGNIN_HASH}${back}` : `http://127.0.0.1:${target.port}/callback?${back}`;
 }
 
 // Google Sign In (Redirect fallback - works when popups/third-party cookies are blocked)

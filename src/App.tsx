@@ -9,6 +9,7 @@ import {
   auth,
   signInWithGoogle,
   checkRedirectAuthResult,
+  finishPhoneSignIn,
   logoutUser,
   saveExperienceToCloud,
   subscribeToUserExperiences,
@@ -197,6 +198,8 @@ export default function App() {
   useEffect(() => {
     // Process redirect sign-in if returning from Google redirect
     checkRedirectAuthResult();
+    // A paired phone coming back from Google sign-in on the website.
+    finishPhoneSignIn().catch((err) => console.warn('[Auth] Phone sign-in did not finish:', err));
 
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       const generation = ++authGeneration.current;

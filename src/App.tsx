@@ -3,7 +3,7 @@ import { campaignTitle } from './lib/titles';
 import { uid } from './lib/ids';
 import { continueToNextBook } from './dnd/nextBook';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
-import { STORY_MODE_ENABLED } from './lib/platform';
+import { STORY_MODE_ENABLED, isTauri } from './lib/platform';
 import { User, onAuthStateChanged } from 'firebase/auth';
 import {
   auth,
@@ -46,6 +46,7 @@ const StoryPicker = lazy(() => import('./story/ui/StoryPicker'));
 const StoryPlay = lazy(() => import('./story/ui/StoryPlay'));
 const FanficCreator = lazy(() => import('./story/ui/FanficCreator'));
 const storyFallback = <div className="min-h-[60vh] flex items-center justify-center text-xs font-mono text-slate-400">Opening Story mode...</div>;
+const UpdatePrompt = lazy(() => import('./desktop/UpdatePrompt'));
 const ApiKeyModal = lazy(() => import('./components/ApiKeyModal').then((m) => ({ default: m.ApiKeyModal })));
 import MusicPlayer from './components/MusicPlayer';
 import {
@@ -593,6 +594,13 @@ export default function App() {
 
       {/* AI failure banner — makes every AI failure and offline substitution visible */}
       <AIStatusBanner onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)} />
+
+      {/* PC app: offer a newer version when one is out */}
+      {isTauri() && (
+        <Suspense fallback={null}>
+          <UpdatePrompt />
+        </Suspense>
+      )}
 
       {/* Cloud save error toast */}
       {cloudSaveError && (

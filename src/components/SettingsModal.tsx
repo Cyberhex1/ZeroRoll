@@ -25,6 +25,7 @@ import { PhoneLinkPanel } from '../desktop/PhoneLinkPanel';
 
 const LocalModelPanel = React.lazy(() => import('../desktop/LocalModelPanel'));
 const PhoneHostPanel = React.lazy(() => import('../desktop/PhoneHostPanel'));
+const UpdatePanel = React.lazy(() => import('../desktop/UpdatePanel'));
 
 interface SettingsModalProps {
   user: User | null;
@@ -179,6 +180,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* PC app only: local model */}
         {isTauri() && (
           <React.Suspense fallback={null}>
+            <UpdatePanel />
             <LocalModelPanel />
             <PhoneHostPanel />
           </React.Suspense>

@@ -15,7 +15,10 @@ describe('recommendations', () => {
 
   it('uncensored models are offered only with Mature content on', () => {
     expect(picksFor(BANDS[2], false)).toHaveLength(1);
-    expect(picksFor(BANDS[2], true)).toHaveLength(2);
+    expect(picksFor(BANDS[2], true)).toHaveLength(3);
+    expect(picksFor(BANDS[2], true)[2].name).toBe('NemoMix Unleashed 12B');
+    expect(picksFor(BANDS[1], true)).toHaveLength(2);
+    expect(pickForTag('hf.co/bartowski/NemoMix-Unleashed-12B-GGUF:Q4_K_M')?.promptFormat).toBe('mistral');
   });
 });
 

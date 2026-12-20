@@ -5,6 +5,7 @@
  */
 import recommendations from './recommendations.json';
 import { isTauri } from '../lib/platform';
+import { phoneLinkModel } from './phoneClient';
 
 export interface ModelPick {
   name: string;
@@ -112,7 +113,11 @@ export function isChatModelTag(tag: string): boolean {
 
 /** The local model for the router's basic tier, or null when it should not be used. */
 export function localBasicTier(): { model: string; context: number; promptFormat?: ModelPick['promptFormat']; allTurns: boolean } | null {
-  if (!isTauri()) return null;
+  if (!isTauri()) {
+    // A phone paired with the PC app: the PC's model answers every turn (the PC picks its prompt format).
+    const pc = phoneLinkModel();
+    return pc ? { model: pc.model, context: pc.context, allTurns: true } : null;
+  }
   const s = getLocalModelSettings();
   if (!s.enabled || !s.model || !isChatModelTag(s.model)) return null;
   return { model: s.model, context: s.context ?? 8192, promptFormat: pickForTag(s.model)?.promptFormat, allTurns: s.allTurns === true };

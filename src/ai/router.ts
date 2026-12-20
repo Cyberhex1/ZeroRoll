@@ -196,6 +196,7 @@ export async function complete(messages: ChatMessage[], tier: Tier = 'good', opt
   const deadlineAt = Date.now() + AI_TURN_DEADLINE_MS;
   const attempts: RouterAttempt[] = [];
   let lastError: AIError | undefined;
+  let localError: AIError | undefined;
 
   for (const step of steps) {
     if (deadlineAt - Date.now() < 2_000) break;
@@ -237,10 +238,12 @@ export async function complete(messages: ChatMessage[], tier: Tier = 'good', opt
     } catch (raw) {
       const err = classifyAIError(raw, step.provider);
       lastError = err;
+      if (step.source === 'local') localError = err;
       attempts.push({ ...step, error: err.kind, message: err.message });
       // A missing or bad key only rules out this provider; anything else not model-specific stops the route.
       if (err.kind === 'no_key' || err.kind === 'auth') {
-        if (step.provider === getActiveProvider() && !getCrossProviderFailover()) throw err;
+        // With no key to fall back on, the local model's failure is the one worth showing.
+        if (step.provider === getActiveProvider() && !getCrossProviderFailover()) throw (err.kind === 'no_key' && localError) || err;
         continue;
       }
       if (!worthNextStep(err.kind)) throw err;

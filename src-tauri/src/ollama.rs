@@ -210,8 +210,8 @@ pub struct ChatRequest {
 
 #[derive(Serialize)]
 pub struct ChatReply {
-    text: String,
-    truncated: bool,
+    pub text: String,
+    pub truncated: bool,
 }
 
 /// Builds a raw prompt in the model's own chat format, plus the stop strings that end its turn.

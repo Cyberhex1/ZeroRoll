@@ -10,6 +10,9 @@ vi.mock('@tauri-apps/api/core', () => ({
   }
 }));
 
+// Inside the PC app (the phone path is covered in desktop/__tests__/phoneClient.test.ts).
+(globalThis as any).window = { __TAURI_INTERNALS__: {} };
+
 import { callProvider } from '../transport';
 
 const cfg = { provider: 'custom' as const, apiKey: '', model: 'gemma3:12b', local: { context: 8192 } };

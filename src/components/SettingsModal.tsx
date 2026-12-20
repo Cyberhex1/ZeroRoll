@@ -21,8 +21,10 @@ import { SceneArtSettingsPanel } from '../art/ui/SceneArtSettingsPanel';
 import { VoiceSettingsPanel } from '../voice/ui/VoiceSettingsPanel';
 import { KeySyncPanel } from './KeySyncPanel';
 import { isTauri } from '../lib/platform';
+import { PhoneLinkPanel } from '../desktop/PhoneLinkPanel';
 
 const LocalModelPanel = React.lazy(() => import('../desktop/LocalModelPanel'));
+const PhoneHostPanel = React.lazy(() => import('../desktop/PhoneHostPanel'));
 
 interface SettingsModalProps {
   user: User | null;
@@ -178,8 +180,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {isTauri() && (
           <React.Suspense fallback={null}>
             <LocalModelPanel />
+            <PhoneHostPanel />
           </React.Suspense>
         )}
+        {/* A phone opened from the PC app's QR code */}
+        <PhoneLinkPanel />
 
         {/* Section 3: Opt-in encrypted key sync */}
         <KeySyncPanel user={user} />

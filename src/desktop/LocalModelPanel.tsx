@@ -5,6 +5,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Band, ModelPick, OllamaStatus, SystemInfo, bandFor, getLocalModelSettings, isInstalled, pickForTag, picksFor, saveLocalModelSettings } from './localModel';
 import { isMatureContentEnabled, setMatureContentEnabled } from '../lib/contentRating';
 import { complete } from '../ai/router';
+import { syncPhoneModel } from './phoneHost';
 
 type Progress = { id: string; received: number; total: number | null; stage: string; status: string };
 
@@ -29,6 +30,7 @@ export default function LocalModelPanel() {
     const next = { ...settings, ...patch };
     setSettings(next);
     saveLocalModelSettings(next);
+    syncPhoneModel(next);
   };
 
   useEffect(() => {

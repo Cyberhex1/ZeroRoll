@@ -6,6 +6,7 @@ import { currentStateBlock } from '../dnd/memory';
 import { leadAlert, normaliseMarkers, parseGmReply } from '../dnd/turnParser';
 import { RulesMode, rulesLine } from '../dnd/rules';
 import { localCallFor } from '../desktop/localModel';
+import { phoneLinkModel } from '../desktop/phoneClient';
 import { LOCAL_DND_REPLY_TOKENS } from '../dnd/memory';
 import {
   ExperienceCategory,
@@ -376,6 +377,8 @@ export function getCustomApiKey(): string {
  * the header), so D&D prompts can be fitted to it. Undefined on the web and for hosted models.
  */
 export function activeLocalContext(): number | undefined {
+  const pc = phoneLinkModel();
+  if (pc) return pc.context;
   const provider = getActiveProvider();
   return localCallFor(provider, getProviderModel(provider), getProviderBaseUrl(provider))?.context;
 }
@@ -386,6 +389,8 @@ export function hasActiveGeminiKey(): boolean {
   const provider = getActiveProvider();
   // Custom local LLM might not require a key if local
   if (provider === 'custom') return true;
+  // A phone paired with the PC app plays on the PC's model, key or no key.
+  if (phoneLinkModel()) return true;
   return getProviderKey(provider).length > 5;
 }
 
@@ -467,15 +472,28 @@ export function aiCallCount(): number {
 export async function executeUniversalPrompt(options: UniversalPromptOptions): Promise<string> {
   const provider = getActiveProvider();
   aiCalls++;
-  const text = await runProviderPrompt(
-    {
-      provider,
-      apiKey: getProviderKey(provider),
-      model: modelForTask(provider, options.tier),
-      baseUrl: getProviderBaseUrl(provider)
-    },
-    options
-  );
+  const own: ProviderCallConfig = {
+    provider,
+    apiKey: getProviderKey(provider),
+    model: modelForTask(provider, options.tier),
+    baseUrl: getProviderBaseUrl(provider)
+  };
+  // A phone paired with the PC app writes with the PC's model. Its own key, if it has one,
+  // answers only when the PC can't be reached.
+  const pc = phoneLinkModel();
+  let text: string;
+  if (pc) {
+    try {
+      text = await runProviderPrompt({ provider: 'custom', apiKey: '', model: pc.model, local: { context: pc.context } }, options);
+    } catch (err) {
+      const e = classifyAIError(err, 'custom');
+      if (e.kind !== 'network' || provider === 'custom' || getProviderKey(provider).length <= 5) throw e;
+      console.warn('[AI] The PC did not answer; using this phone\'s own key.', e.message);
+      text = await runProviderPrompt(own, options);
+    }
+  } else {
+    text = await runProviderPrompt(own, options);
+  }
   reportAISuccess(getLastModelUsedLabel());
   const meta = lastCallMeta;
   const feature = options.feature || 'AI reply';

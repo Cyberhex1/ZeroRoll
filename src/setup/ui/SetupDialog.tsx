@@ -6,6 +6,7 @@
  * is ready (ohnna, 2026-11-21). One AI call runs at a time, and closing the menu or starting
  * another roll cancels the one in flight. A failed call changes nothing and says so.
  */
+import { localBasicTier } from '../../desktop/localModel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Lightbulb, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import { useDialog } from '../../components/ui/useDialog';
@@ -93,6 +94,8 @@ function readPronouns(): { choice: PronounChoice; custom: string } {
 /** Whether AI calls can run: off (no key or Offline mode), untested (no model passed a probe), or ready. */
 function readAIState(): AIState {
   if (!hasActiveGeminiKey()) return 'off';
+  // A local model that answers every turn (the PC app, or a phone paired with it) needs no Gemini test.
+  if (localBasicTier()?.allTurns) return 'ready';
   if (getActiveProvider() === 'gemini' && getUsableGeminiModels() === null) return 'untested';
   return 'ready';
 }

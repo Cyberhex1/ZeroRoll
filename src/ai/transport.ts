@@ -7,6 +7,7 @@
 import { AIProviderId, AI_PROVIDERS } from '../lib/providersConfig';
 import { AIError, classifyAIError, isTransient, shouldTryNextModel } from '../lib/aiErrors';
 import { localCallFor } from '../desktop/localModel';
+import { isTauri } from '../lib/platform';
 import { formatResetTime, isModelBusy, isModelOut, markModelBusy, markModelOut, modelOutUntil, quotaScopeFromError, recordGeminiUsage } from './quota';
 
 export interface ChatMessage {
@@ -802,15 +803,22 @@ async function callLocalOllama(
   maxTokens: number,
   timeoutMs: number
 ): Promise<TransportReply> {
-  const { invoke } = await import('@tauri-apps/api/core');
   let reply: { text: string; truncated: boolean };
   try {
-    reply = await invoke('ollama_chat', {
-      req: { model, system: systemPrompt, messages: chat, temperature, max_tokens: maxTokens, num_ctx: local.context, json: responseJson, timeout_ms: timeoutMs, prompt_format: local.promptFormat }
-    });
+    if (isTauri()) {
+      const { invoke } = await import('@tauri-apps/api/core');
+      reply = await invoke('ollama_chat', {
+        req: { model, system: systemPrompt, messages: chat, temperature, max_tokens: maxTokens, num_ctx: local.context, json: responseJson, timeout_ms: timeoutMs, prompt_format: local.promptFormat }
+      });
+    } else {
+      // A phone paired with the PC app: the same turn, sent over the home network.
+      const { phoneChat } = await import('../desktop/phoneClient');
+      reply = await phoneChat({ system: systemPrompt, messages: chat, temperature, max_tokens: maxTokens, json: responseJson, timeout_ms: timeoutMs });
+    }
   } catch (err) {
     const msg = String(err instanceof Error ? err.message : err);
-    if (/not running/i.test(msg)) throw new AIError('network', msg, { provider: 'custom' });
+    if (/not running|could not reach the pc/i.test(msg)) throw new AIError('network', msg, { provider: 'custom' });
+    if (/isn't paired|no local model/i.test(msg)) throw new AIError('model_not_found', msg, { provider: 'custom' });
     if (/^timeout/i.test(msg)) throw new AIError('timeout', msg, { provider: 'custom' });
     if (/not found|pull/i.test(msg)) throw new AIError('model_not_found', msg, { provider: 'custom' });
     throw new AIError('network', msg, { provider: 'custom' });

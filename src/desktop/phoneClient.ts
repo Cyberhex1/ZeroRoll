@@ -124,3 +124,11 @@ export async function phoneChat(req: PhoneChatRequest): Promise<{ text: string; 
   }
   return res.json();
 }
+
+/**
+ * Where the website's sign-in page may send Google tokens back to a phone: only a PC app
+ * address on a home network (http://<private IPv4>:<port>), never any other site.
+ */
+export function isLanReturnAddress(origin: string): boolean {
+  return /^http:\/\/(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}):\d{2,5}$/.test(origin);
+}

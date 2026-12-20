@@ -28,7 +28,7 @@ let reply: (url: string) => { status: number; body: unknown } = () => ({ status:
   return { ok: r.status < 300, status: r.status, json: async () => r.body, text: async () => JSON.stringify(r.body) };
 });
 
-import { capturePhoneLink, phoneLink, phoneLinkModel } from '../phoneClient';
+import { capturePhoneLink, isLanReturnAddress, phoneLink, phoneLinkModel } from '../phoneClient';
 import { localBasicTier } from '../localModel';
 import { callProvider } from '../../ai/transport';
 
@@ -91,5 +91,13 @@ describe('phone paired with the PC app', () => {
     (globalThis as any).fetch.mockImplementationOnce(async () => { throw new TypeError('Failed to fetch'); });
     const kind = await callProvider({ provider: 'custom', apiKey: '', model: 'x', local: { context: 8192 } }, { messages: [{ role: 'user', content: 'Hi' }] }).then(() => 'ok', (e) => e.kind);
     expect(kind).toBe('network');
+  });
+});
+
+describe('sign-in return address', () => {
+  it('accepts only a PC app address on a home network', () => {
+    for (const ok of ['http://192.168.1.153:7878', 'http://10.0.0.5:7880', 'http://172.20.3.4:7878']) expect(isLanReturnAddress(ok)).toBe(true);
+    for (const bad of ['https://evil.example', 'http://evil.example:7878', 'http://192.168.1.153:7878/path', 'http://8.8.8.8:7878', 'http://172.32.0.1:7878', 'http://192.168.1.153.evil.example:7878', 'javascript:alert(1)'])
+      expect(isLanReturnAddress(bad)).toBe(false);
   });
 });

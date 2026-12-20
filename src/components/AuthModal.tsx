@@ -1,4 +1,5 @@
 import { useDialog } from './ui/useDialog';
+import { phoneLink } from '../desktop/phoneClient';
 import React, { useState } from 'react';
 import { isTauri } from '../lib/platform';
 import {
@@ -50,6 +51,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [isDomainError, setIsDomainError] = useState(false);
 
   const pcApp = isTauri();
+  // A phone playing from the PC app's home-network address signs in through the website.
+  const pcPhone = !pcApp && !!phoneLink();
   const dialog = useDialog(onClose, { labelledBy: 'auth-title', active: isOpen });
   if (!isOpen) return null;
 
@@ -269,6 +272,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <p className="text-center text-[11px] text-slate-400">
                 {isLoading ? 'Finish signing in with Google in your browser, then come back here.' : 'Opens Google sign-in in your web browser.'}
               </p>
+            ) : pcPhone ? (
+              <p className="text-center text-[11px] text-slate-400">Signs in on the ZeroRoll website, then brings you back here.</p>
             ) : (
             <div className="flex justify-center">
               <button
